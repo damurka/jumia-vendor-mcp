@@ -14,11 +14,11 @@ before you rely on those.
 
 ## Contents
 
-- [Quick start (Claude Code plugin)](#quick-start-claude-code-plugin)
+- [Quick start](#quick-start)
 - [Prerequisite](#prerequisite)
-- [Installation](#installation)
-  - [As a Claude Code plugin](#as-a-claude-code-plugin)
-  - [As a standalone MCP server](#as-a-standalone-mcp-server)
+- [Install from GitHub (recommended)](#install-from-github-recommended)
+- [Install from a local clone (development)](#install-from-a-local-clone-development)
+- [Other MCP clients](#other-mcp-clients)
 - [Getting Vendor Center credentials](#getting-vendor-center-credentials)
 - [Multiple accounts](#multiple-accounts)
 - [Non-secret configuration](#non-secret-configuration)
@@ -28,112 +28,163 @@ before you rely on those.
 - [Releasing](#releasing)
 - [Repo layout](#repo-layout)
 
-## Quick start (Claude Code plugin)
+## Quick start
+
+Install from GitHub (needs [Node.js >= 24](https://nodejs.org/) and Claude Code):
 
 ```bash
 claude plugin marketplace add damurka/jumia-vendor-mcp
 claude plugin install jumia-vendor-mcp@jumia-vendor-mcp
 ```
 
-Then, inside a Claude Code session, run the `/plugin configure jumia-vendor-mcp`
-slash command and paste in a Client Id and Refresh Token - see
-[Getting Vendor Center credentials](#getting-vendor-center-credentials) below
-for where those come from. That's it; skip to [Tools](#tools) for what you
-can do with it.
+Then, in a Claude Code session, run `/plugin configure jumia-vendor-mcp` and
+enter your Client Id and Refresh Token (see
+[Getting Vendor Center credentials](#getting-vendor-center-credentials)).
+Ask "which shop is this" to check it's connected.
 
-Not using Claude Code? See [As a standalone MCP server](#as-a-standalone-mcp-server).
+Working on the code instead? See [Install from a local clone](#install-from-a-local-clone-development).
+Using another MCP client? See [Other MCP clients](#other-mcp-clients).
 
 ## Prerequisite
 
-**[Node.js >= 24](https://nodejs.org/) must be installed and on PATH.** Every
-command in this doc runs through it (`node ...`), including the MCP server
-itself when launched by a client - there is no separate build/compile step;
-Node runs the `.ts` files directly via its native type-stripping support. If
-Node is missing, the plugin's MCP connection simply fails to start - `claude
-mcp list` will show it as not connected rather than hanging silently, which
-is the first place to look if nothing seems to be working.
+**[Node.js >= 24](https://nodejs.org/) must be installed and on PATH.** The
+MCP server runs the `.ts` sources directly with Node's native type stripping -
+there is no build step. If Node is missing or older, the plugin's MCP
+connection fails to start: `claude mcp list` shows it as not connected, which
+is the first place to look if nothing works.
 
-**If you installed this as a Claude Code plugin and don't know where its
-files live on disk** (e.g. to run `npm install` below), run `claude mcp
-list` - it prints the exact resolved directory each MCP server is running
-from, regardless of how it was installed. For a plugin installed from a real
-(non-local-path) marketplace, Claude Code also caches plugin files at a
-predictable location: `~/.claude/plugins/cache/<marketplace>/<plugin-name>/<version>/`.
+## Install from GitHub (recommended)
 
-## Installation
+This is the way to use the plugin day to day. You get released versions only:
+the marketplace on `main` points at the latest release tag, not at unreleased
+work (see [Releasing](#releasing)).
 
-### As a Claude Code plugin
-
-This repo is itself a Claude Code plugin - `.claude-plugin/plugin.json`
-declares the `jumia-vendor-center` MCP server via `${CLAUDE_PLUGIN_ROOT}`, so
-it works from wherever it's installed.
-
-**Install straight from GitHub:**
+### Install
 
 ```bash
 claude plugin marketplace add damurka/jumia-vendor-mcp
 claude plugin install jumia-vendor-mcp@jumia-vendor-mcp
 ```
 
-**Or, if you've cloned it locally instead** (e.g. for development), point at
-the directory:
+Claude Code copies the plugin into
+`~/.claude/plugins/cache/jumia-vendor-mcp/jumia-vendor-mcp/<version>/` and
+installs its npm dependencies there automatically - there is nothing to
+`npm install` yourself.
+
+### Configure
+
+**One Vendor Center account** - in a Claude Code session:
+
+```
+/plugin configure jumia-vendor-mcp
+```
+
+Fill in **Client Id** and **Refresh Token**, and optionally **Account name**
+(a short name such as `alpha`; default `default`). The Refresh Token is kept
+in Claude Code's credential storage; once the server uses it, the current
+(rotated) token is also kept in `~/.config/jumia-vendor-mcp/`. Then run
+`/mcp` and reconnect `jumia-vendor-center`.
+
+**Several accounts** - add each one with the setup script from the installed
+copy (it needs no dependencies). Find the folder with `claude mcp list`, or
+use the cache path above:
+
+```bash
+node ~/.claude/plugins/cache/jumia-vendor-mcp/jumia-vendor-mcp/<version>/src/setup.ts --account alpha --label "Alpha Gadgets"
+node ~/.claude/plugins/cache/jumia-vendor-mcp/jumia-vendor-mcp/<version>/src/setup.ts --account beta  --label "Beta Accessories"
+```
+
+```powershell
+# Windows PowerShell
+node "$HOME\.claude\plugins\cache\jumia-vendor-mcp\jumia-vendor-mcp\<version>\src\setup.ts" --account alpha
+```
+
+Accounts are stored in `~/.config/jumia-vendor-mcp/`, outside the plugin, so
+they survive plugin updates and are shared by every install on the machine.
+The running server picks new accounts up on its next tool call. See
+[Multiple accounts](#multiple-accounts) for how tools choose between them.
+
+### Update
+
+- **Auto-update:** `/plugin` → Marketplaces → `jumia-vendor-mcp` → turn on
+  auto-update. Claude Code then installs new releases on its own (it's off by
+  default for third-party marketplaces).
+- **Manually:** `claude plugin update jumia-vendor-mcp@jumia-vendor-mcp`, then
+  `/mcp` → reconnect.
+- **Stay on one release:** add the marketplace at a tag instead:
+  `claude plugin marketplace add damurka/jumia-vendor-mcp#jumia-vendor-mcp--v0.3.0`.
+
+Your accounts and credentials are not touched by updates.
+
+## Install from a local clone (development)
+
+Use this to change the plugin or test unreleased work. Nothing here is
+updated automatically.
+
+### Install
+
+```bash
+git clone https://github.com/damurka/jumia-vendor-mcp.git
+cd jumia-vendor-mcp
+npm install
+npm test && npm run typecheck
+```
+
+Then either load it for one session without installing anything (changes to
+the code take effect on the next `/mcp` reconnect or new session):
+
+```bash
+claude --plugin-dir /absolute/path/to/jumia-vendor-mcp
+```
+
+or install it from the clone as a local marketplace (Claude Code copies it
+into its cache, so reinstall after changing the code):
 
 ```bash
 claude plugin marketplace add /absolute/path/to/jumia-vendor-mcp
 claude plugin install jumia-vendor-mcp@jumia-vendor-mcp
 ```
 
-**Or, for one-off/dev use without installing anything:**
+Don't keep a GitHub install and a local one enabled at the same time - both
+register a `jumia-vendor-center` MCP server. Disable one with
+`claude plugin disable jumia-vendor-mcp@<marketplace>`.
+
+### Configure
+
+Run the setup script from the clone - one account per command:
 
 ```bash
-claude --plugin-dir /absolute/path/to/jumia-vendor-mcp
+node src/setup.ts --account alpha --label "Alpha Gadgets"
+node src/setup.ts --account beta  --label "Beta Accessories"
+node src/setup.ts --list
 ```
 
-Any of the three still need `npm install` run once in the plugin's own
-directory first - see the [Prerequisite](#prerequisite) section above if you
-don't know where that directory is.
+or `node src/setup.ts` for a single account (stored as `default`). These are
+the same files a GitHub install uses (`~/.config/jumia-vendor-mcp/`), so a
+clone and an installed plugin share accounts. To keep development accounts
+separate, set `JUMIA_CONFIG_DIR` to another folder for both the setup script
+and the server.
 
-**Then configure credentials** - inside a Claude Code session, run:
+`/plugin configure jumia-vendor-mcp` also works when the clone is installed
+as a local marketplace.
 
-```
-/plugin configure jumia-vendor-mcp
-```
+## Other MCP clients
 
-and fill in the Client Id and Refresh Token fields it prompts for (get these
-first from [Getting Vendor Center credentials](#getting-vendor-center-credentials)
-below). This is a slash command run inside a chat session, not a `claude
-plugin ...` shell subcommand - the CLI itself has no `configure` verb. It's
-powered by `plugin.json`'s `userConfig` block, and the Refresh Token goes
-into Claude Code's own secure credential storage, never a plaintext file in
-this project.
-
-The older `node src/setup.ts` path (see
-[As a standalone MCP server](#as-a-standalone-mcp-server) below) still works
-too, as an alternative to `/plugin configure` - it isn't tied to
-`${CLAUDE_PLUGIN_ROOT}` at all, so running it once covers every install of
-this plugin on that machine, regardless of where it's installed from.
-
-### As a standalone MCP server
-
-For Claude Desktop, Cursor, Windsurf, Cline, Zed, or any other
-MCP-compatible client that isn't plugin-aware:
+For Claude Desktop, Cursor, Windsurf, Cline, Zed, or any other MCP client that
+isn't plugin-aware, use a local clone:
 
 ```bash
+git clone https://github.com/damurka/jumia-vendor-mcp.git
+cd jumia-vendor-mcp
 npm install
-node src/setup.ts
+node src/setup.ts --account alpha     # repeat per account, or plain `node src/setup.ts` for one
 ```
 
-`node src/setup.ts` prompts for a Client Id and a hidden Refresh Token (see
-[Getting Vendor Center credentials](#getting-vendor-center-credentials)
-below for where to get them), then validates them against the live API
-immediately - the same pattern as Firebase CLI's `firebase login:ci`. It
-stores them in `~/.config/jumia-vendor-mcp/credentials.json`, a per-user file
-*outside* this project directory, never a project-local `.env`, so there's
-nothing here that could ever be accidentally committed. Every person who
-uses this server runs it once against their *own* Vendor Center account.
+`setup.ts` prompts for a Client Id and a hidden Refresh Token, validates them
+against the live API, and stores them under `~/.config/jumia-vendor-mcp/` -
+outside the project, so nothing can be committed by accident.
 
-Then register the server directly as a stdio process (adjust the path to
-wherever you cloned this repo):
+Then register the server as a stdio process (adjust the path):
 
 ```json
 {
@@ -146,32 +197,14 @@ wherever you cloned this repo):
 }
 ```
 
-**Alternative to `node src/setup.ts`:** put `JUMIA_CLIENT_ID`/
-`JUMIA_REFRESH_TOKEN` directly into that same JSON block's `env` object, if
-the client supports one:
-
-```json
-{
-  "mcpServers": {
-    "jumia-vendor-center": {
-      "command": "node",
-      "args": ["/absolute/path/to/jumia-vendor-mcp/src/server.ts"],
-      "env": {
-        "JUMIA_CLIENT_ID": "your-client-id",
-        "JUMIA_REFRESH_TOKEN": "your-refresh-token"
-      }
-    }
-  }
-}
-```
-
-Only do this in a config file that isn't checked into version control -
-unlike Claude Code's `userConfig`, this is a plaintext value sitting in a
-JSON file, not secure storage.
+Alternatively put `JUMIA_CLIENT_ID` / `JUMIA_REFRESH_TOKEN` (and optionally
+`JUMIA_ACCOUNT_NAME`) in that block's `env` object, if the client supports
+one - but only in a config file that isn't checked into version control: it's
+plaintext, not secure storage.
 
 ## Getting Vendor Center credentials
 
-Both installation paths above need the same two values from your own Vendor
+Every install method above needs the same two values from each Vendor
 Center account:
 
 1. **Register a Self Authorization application**: Settings -> Applications

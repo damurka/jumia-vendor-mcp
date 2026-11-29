@@ -2,6 +2,7 @@
   "name": "jumia-vendor-mcp",
   "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs",
   "version": "0.3.0",
+  "license": "MIT",
   "author": {
     "name": "damurka",
     "url": "https://github.com/damurka"
@@ -28,7 +29,9 @@
   "mcpServers": {
     "jumia-vendor-center": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/src/server.ts"],
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/server.ts"
+      ],
       "env": {
         "JUMIA_CLIENT_ID": "${user_config.client_id}",
         "JUMIA_REFRESH_TOKEN": "${user_config.refresh_token}",

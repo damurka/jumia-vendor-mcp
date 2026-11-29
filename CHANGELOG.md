@@ -32,6 +32,9 @@ notes. See "Releasing" in README.md.
   silently stops ~91 days later.
 
 ### Changed
+- Licensed under MIT (`LICENSE`, `license` in plugin.json and package.json).
+- README: separate install and configuration guides for GitHub installs,
+  local clones (development) and other MCP clients.
 - npm dependencies are pinned to exact versions so Claude Code installs them
   automatically into each version's plugin cache.
 
