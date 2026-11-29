@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="360" viewBox="0 0 880 360" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>How the Jumia Vendor Center plugin and extension fit together</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
+    </marker>
+  </defs>
+  <rect width="880" height="360" rx="12" fill="#ffffff"/>
+
+  <!-- Claude Code -->
+  <rect x="24" y="28" width="290" height="132" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="58" font-size="17" font-weight="700" fill="#1f2328">Claude Code</text>
+  <text x="44" y="82" font-size="13" fill="#57606a">plugin from the GitHub release</text>
+  <text x="44" y="110" font-size="13" fill="#1f2328">/jumia-accounts  - manage accounts</text>
+  <text x="44" y="132" font-size="13" fill="#1f2328">/jumia-desktop   - get Desktop extension</text>
+  <text x="44" y="150" font-size="12" fill="#57606a">updates itself</text>
+
+  <!-- Claude Desktop -->
+  <rect x="24" y="200" width="290" height="132" rx="10" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="44" y="230" font-size="17" font-weight="700" fill="#1f2328">Claude Desktop</text>
+  <text x="44" y="254" font-size="13" fill="#57606a">extension (.mcpb) from the release</text>
+  <text x="44" y="282" font-size="13" fill="#1f2328">same tools and reports</text>
+  <text x="44" y="304" font-size="13" fill="#1f2328">uses the accounts set up in Claude Code</text>
+  <text x="44" y="322" font-size="12" fill="#57606a">install new versions from each release</text>
+
+  <!-- Shared accounts -->
+  <rect x="356" y="112" width="226" height="136" rx="10" fill="#fff8c5" stroke="#d4a72c"/>
+  <text x="374" y="142" font-size="17" font-weight="700" fill="#1f2328">Your accounts</text>
+  <text x="374" y="166" font-size="13" fill="#57606a">on this computer only</text>
+  <text x="374" y="192" font-size="13" font-family="Consolas, Menlo, monospace" fill="#1f2328">~/.config/jumia-vendor-mcp/</text>
+  <text x="374" y="214" font-size="13" fill="#1f2328">1. shop-one   2. shop-two  ...</text>
+  <text x="374" y="236" font-size="12" fill="#57606a">tokens never sent to Claude</text>
+
+  <!-- Jumia -->
+  <rect x="632" y="112" width="226" height="136" rx="10" fill="#fff1e5" stroke="#f68b1e"/>
+  <text x="650" y="142" font-size="17" font-weight="700" fill="#1f2328">Jumia Vendor Center</text>
+  <text x="650" y="166" font-size="13" fill="#57606a">one login per shop</text>
+  <text x="650" y="194" font-size="13" fill="#1f2328">orders, returns, shipping</text>
+  <text x="650" y="216" font-size="13" fill="#1f2328">products, prices, stock</text>
+  <text x="650" y="236" font-size="12" fill="#57606a">reports across all shops</text>
+
+  <line x1="316" y1="100" x2="352" y2="150" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="316" y1="262" x2="352" y2="212" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="584" y1="180" x2="628" y2="180" stroke="#57606a" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>

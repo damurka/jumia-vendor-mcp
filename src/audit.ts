@@ -7,7 +7,7 @@
  * a paper trail for later ("why is this product inactive", "who cancelled
  * this order item, and when") - especially since several of these actions
  * are effectively irreversible from the seller side (see the "what's left
- * out" notes in the README about there being no true delete/undo on most of
+ * out" notes in docs/REFERENCE.md about there being no true delete/undo on most of
  * these). This is intentionally a dumb, dependency-free JSONL file rather
  * than a database: easy to `tail -f`, easy to grep, easy to ship elsewhere.
  */

@@ -2,7 +2,7 @@
 
 Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
-notes. See "Releasing" in README.md.
+notes. See "Releasing" in docs/DEVELOPMENT.md.
 
 ## [0.3.3]
 
