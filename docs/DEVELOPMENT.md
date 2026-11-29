@@ -167,10 +167,15 @@ others run `claude plugin update jumia-vendor-mcp@jumia-vendor-mcp`. To stay
 on one release, add the marketplace as
 `damurka/jumia-vendor-mcp#jumia-vendor-mcp--vX.Y.Z`.
 
-If `main` is branch-protected against pushes from GitHub Actions, the last
-step fails after the release is created; apply it by hand with
-`node scripts/pin-marketplace.ts <tag> <commit sha> damurka/jumia-vendor-mcp`
-and merge that change.
+`main` is protected by the "Protect main" ruleset: changes need a pull
+request with the `check` CI job passing, and force-pushes and deletion are
+blocked. The release workflow's marketplace pin is the one direct push: it
+uses the repository's **release deploy key** (deploy key "release workflow -
+marketplace pin", private half in the `RELEASE_DEPLOY_KEY` secret), the only
+actor the ruleset lets bypass. If that key is removed or rotated without
+updating the secret, the pin step fails after the release is created; apply
+it through a pull request with
+`node scripts/pin-marketplace.ts <tag> <commit sha> damurka/jumia-vendor-mcp`.
 
 ## Repo layout
 
