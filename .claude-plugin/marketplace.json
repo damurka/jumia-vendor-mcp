@@ -7,7 +7,12 @@
   "plugins": [
     {
       "name": "jumia-vendor-mcp",
-      "source": "./",
+      "source": {
+        "source": "github",
+        "repo": "damurka/jumia-vendor-mcp",
+        "ref": "jumia-vendor-mcp--v0.3.0",
+        "sha": "450bc5675d98f761db4081f0ee4ae3ef6b8e6e51"
+      },
       "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs"
     }
   ]
