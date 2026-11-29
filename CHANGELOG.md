@@ -13,6 +13,14 @@ notes. See "Releasing" in docs/DEVELOPMENT.md.
   currency split into paid, unpaid and zero-payout weeks. Built on the public
   payout-statement API, which gives weekly totals only (no per-order lines).
 
+### Changed
+- **Claude Code: shops are added only through `/jumia-accounts` → Add account.**
+  The plugin's `/plugin configure` fields (Client Id, Refresh Token, Account
+  name) are removed, along with the README's "only one shop" fallback.
+  Accounts already saved (`~/.config/jumia-vendor-mcp/`) keep working;
+  credentials entered only in `/plugin configure` and never used are no longer
+  read - add them with Add account.
+
 ## [0.3.4]
 
 ### Changed
