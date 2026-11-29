@@ -19,6 +19,7 @@ import type { AuditLog } from "./audit.ts";
 import type { VendorApiClient } from "./client.ts";
 import type { Settings } from "./config.ts";
 import type { JsonRecord } from "./heuristics.ts";
+import type { InternalApi } from "./internal.ts";
 
 export interface AccountContext {
   name: string;
@@ -27,6 +28,8 @@ export interface AccountContext {
   audit: AuditLog;
   /** Shops this account can see (GET /shops), fetched once and cached. */
   shops(): Promise<JsonRecord[]>;
+  /** EXPERIMENTAL (experimental branch only): internal Vendor Center portal APIs. */
+  internal?: InternalApi;
 }
 
 export type ContextFactory = (spec: AccountSpec) => Promise<AccountContext>;

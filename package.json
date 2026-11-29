@@ -1,6 +1,6 @@
 {
   "name": "jumia-vendor-mcp",
-  "version": "0.3.5",
+  "version": "0.3.5-experimental.1",
   "license": "MIT",
   "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs",
   "type": "module",

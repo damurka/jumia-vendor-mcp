@@ -4,6 +4,17 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in docs/DEVELOPMENT.md.
 
+## [0.3.5-experimental.1]
+
+Experimental branch only - never released or merged to main. See EXPERIMENTAL.md.
+
+### Added (experimental, unofficial)
+- `experimental_account_statement`, `experimental_promotion_revenue`,
+  `experimental_promotion_products`: read-only tools on the internal APIs the
+  Vendor Center portal uses (`api-vcs-services.jumia.com`,
+  `api-promotion-services.jumia.com`). Not part of Jumia's published API;
+  not tested against the live service.
+
 ## [0.3.5]
 
 ### Added

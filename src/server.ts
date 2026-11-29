@@ -81,6 +81,7 @@ import { VendorApiClient } from "./client.ts";
 import { discoverAccounts, loadAccountSettings } from "./config.ts";
 import { ALL_ACCOUNTS, readCredentials } from "./credentials.ts";
 import * as heuristics from "./heuristics.ts";
+import { EXPERIMENTAL_NOTE, InternalApi } from "./internal.ts";
 import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
 import * as payouts from "./payouts.ts";
@@ -122,7 +123,8 @@ export const registry = new AccountRegistry(
     });
     const client = new VendorApiClient(http, new CatalogCache());
     const audit = new AuditLog(settings.auditLogPath, spec.name);
-    return { name: spec.name, settings, client, audit, shops: cachedShops(() => client.getShops()) };
+    const internal = new InternalApi(tokenManager);
+    return { name: spec.name, settings, client, audit, shops: cachedShops(() => client.getShops()), internal };
   },
 );
 
@@ -1357,6 +1359,95 @@ registerTool(
       accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
       ...(results.length > 1 ? { combined: payouts.combineTotals(ok) } : {}),
     });
+  },
+);
+
+// ======================================================================
+// EXPERIMENTAL - experimental branch only. Internal Vendor Center portal
+// APIs (see internal.ts): unofficial, read-only, may be refused or break.
+// ======================================================================
+
+/** The shop a tool call is about: `shop_id` if given (checked against the account), else the account's first shop. */
+async function shopFor(ctx: AccountContext, shopId: string | undefined): Promise<JsonRecord> {
+  const shops = await ctx.shops();
+  const shop = shopId ? shops.find((s) => s.id === shopId) : shops[0];
+  if (!shop) throw new Error(shopId ? `Shop ${shopId} is not in account "${ctx.name}".` : `Account "${ctx.name}" has no shops.`);
+  return shop;
+}
+
+function internalOf(ctx: AccountContext): InternalApi {
+  if (!ctx.internal) throw new Error("Internal API client unavailable.");
+  return ctx.internal;
+}
+
+registerTool(
+  "experimental_account_statement",
+  {
+    description:
+      `${EXPERIMENTAL_NOTE}
+
+One account statement in full, as the Vendor Center portal shows it (the ` +
+      "transaction lines behind a weekly statement). `statement_id` is the id at the end of the portal's " +
+      "statement page URL (vendorcenter.jumia.com/account-statements/<id>) - the public payout_report's " +
+      "statementNumber is a different identifier. Read-only.",
+    inputSchema: z.object({
+      statement_id: z.string(),
+      shop_id: z.string().optional(),
+      currency: z.enum(["local", "usd"]).default("local"),
+    }),
+  },
+  async ({ statement_id, shop_id, currency }) => {
+    const ctx = await getCtx();
+    const shop = await shopFor(ctx, shop_id);
+    const result = await internalOf(ctx).getAccountStatement(String(shop.id), statement_id, currency);
+    return jsonResult({ experimental: EXPERIMENTAL_NOTE, shop: shop.name, statement: result });
+  },
+);
+
+registerTool(
+  "experimental_promotion_revenue",
+  {
+    description:
+      `${EXPERIMENTAL_NOTE}
+
+Revenue from Jumia promotions for one shop over the last 7, 30 or 90 days, ` +
+      "as on the portal's Promotions page: total sales from promotions, average before the campaign and " +
+      "uplift. Read-only.",
+    inputSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(7),
+      shop_id: z.string().optional(),
+      business_client_code: z.string().optional().describe("e.g. jumia-ke; defaults to the shop's first business client."),
+    }),
+  },
+  async ({ days, shop_id, business_client_code }) => {
+    const ctx = await getCtx();
+    const shop = await shopFor(ctx, shop_id);
+    const code = business_client_code ?? shop.businessClients?.[0]?.code;
+    if (!code) throw new Error("Pass business_client_code (e.g. jumia-ke).");
+    const result = await internalOf(ctx).getPromotionRevenue(String(shop.id), days, code);
+    return jsonResult({ experimental: EXPERIMENTAL_NOTE, shop: shop.name, days, businessClientCode: code, revenue: result });
+  },
+);
+
+registerTool(
+  "experimental_promotion_products",
+  {
+    description:
+      `${EXPERIMENTAL_NOTE}
+
+Top products in promotions for one shop over the last 7, 30 or 90 days - page ` +
+      "views, items sold and revenue per product, as in the portal's \"Highlight products\". Read-only.",
+    inputSchema: z.object({
+      days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(7),
+      size: z.number().int().min(1).max(100).default(20),
+      shop_id: z.string().optional(),
+    }),
+  },
+  async ({ days, size, shop_id }) => {
+    const ctx = await getCtx();
+    const shop = await shopFor(ctx, shop_id);
+    const result = await internalOf(ctx).getPromotionProductKpis(String(shop.id), days, size);
+    return jsonResult({ experimental: EXPERIMENTAL_NOTE, shop: shop.name, days, products: result });
   },
 );
 

@@ -75,6 +75,11 @@ function main(): void {
   const mcpb = readJson("mcpb/manifest.json");
   if (mcpb.version !== version) errors.push(`mcpb/manifest.json version ${mcpb.version} != plugin.json version ${version}`);
 
+  // The experimental branch carries unofficial internal-API tools and must never be released.
+  if (/experimental/i.test(version) && args.tag !== undefined) {
+    errors.push(`version ${version} is from the experimental branch - experimental builds are never released`);
+  }
+
   const expectedTag = `${plugin.name}--v${version}`;
   if (args.tag !== undefined && args.tag !== expectedTag) {
     errors.push(`tag ${args.tag} does not match this version - expected ${expectedTag}`);

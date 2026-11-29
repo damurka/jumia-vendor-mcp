@@ -1,5 +1,7 @@
 # Jumia Vendor Center for Claude
 
+> **Experimental branch.** This branch adds unofficial internal-API tools and is never released or merged to `main` - read [EXPERIMENTAL.md](EXPERIMENTAL.md). For the supported plugin, use the [`main` branch](https://github.com/damurka/jumia-vendor-mcp).
+
 Manage your Jumia Vendor Center shops by talking to Claude: see what was
 delivered, failed or returned and why, what's waiting to be packed, update
 products, prices and stock - for one shop or several at once.
