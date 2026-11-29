@@ -1,13 +1,14 @@
 {
   "name": "jumia-vendor-mcp",
   "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "license": "MIT",
   "author": {
     "name": "damurka",
     "url": "https://github.com/damurka"
   },
   "repository": "https://github.com/damurka/jumia-vendor-mcp",
+  "types": "./types/index.d.ts",
   "userConfig": {
     "client_id": {
       "type": "string",

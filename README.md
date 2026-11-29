@@ -73,21 +73,45 @@ installs its npm dependencies there automatically - there is nothing to
 
 ### Configure
 
-**One Vendor Center account** - in a Claude Code session:
+**Accounts panel (recommended)** - in a Claude Code session, run:
 
 ```
-/plugin configure jumia-vendor-mcp
+/jumia-accounts
 ```
 
-Fill in **Client Id** and **Refresh Token**, and optionally **Account name**
-(a short name such as `alpha`; default `default`). The Refresh Token is kept
-in Claude Code's credential storage; once the server uses it, the current
-(rotated) token is also kept in `~/.config/jumia-vendor-mcp/`. Then run
-`/mcp` and reconnect `jumia-vendor-center`.
+A panel opens with your accounts as a numbered list (`1. alpha`,
+`2. beta`, ...) and **+ Add account**. Select an account (click it, or press
+its number) to edit just that account:
 
-**Several accounts** - add each one with the setup script from the installed
-copy (it needs no dependencies). Find the folder with `claude mcp list`, or
-use the cache path above:
+| Field | Notes |
+|---|---|
+| Name | the short name you pass as `account` (`alpha`); renaming moves its file |
+| Shop label | optional, e.g. the shop name |
+| Client Id | from Vendor Center → Settings → Applications; leave blank to keep |
+| Refresh token | from **Generate Token**; leave blank to keep, type to replace |
+
+Then **Save**, **Test login** (logs in and shows the account's shops),
+**Delete** (asks to confirm) or **Back**. Changes apply on the plugin's next
+request - no restart. What you type in the panel is handled by the plugin
+itself: it never starts a Claude turn and is never sent to the model. The
+refresh token is visible while you type it (the panel has no password field),
+then saved only to that account's file and never shown again.
+
+The first time, Claude Code asks whether to turn on the plugin's panel. The
+panel uses Claude Code's plugin hooks API (early access); if it doesn't load
+on your Claude Code version, use one of the options below - the MCP tools work
+either way.
+
+**One account, without the panel** - `/plugin configure jumia-vendor-mcp`:
+fill in **Client Id** and **Refresh Token**, and optionally **Account name**
+(default `default`). The token is kept in Claude Code's credential storage;
+once used, the current (rotated) token is also kept in
+`~/.config/jumia-vendor-mcp/`. Then run `/mcp` and reconnect
+`jumia-vendor-center`.
+
+**Several accounts from a terminal** - the setup script in the installed copy
+(it needs no dependencies). Find the folder with `claude mcp list`, or use the
+cache path above:
 
 ```bash
 node ~/.claude/plugins/cache/jumia-vendor-mcp/jumia-vendor-mcp/<version>/src/setup.ts --account alpha --label "Alpha Gadgets"
@@ -487,9 +511,12 @@ To release version X.Y.Z:
 3. `.github/workflows/release.yml` then runs CI on the tag, creates the GitHub
    Release with the changelog section as notes (versions like `1.0.0-rc.1`
    become pre-releases), and commits to `main` a `marketplace.json` whose
-   plugin `source` is `{"source": "github", "ref": "<tag>", "sha": "<commit>"}`
+   plugin `source` is
+   `{"source": "url", "url": "https://github.com/damurka/jumia-vendor-mcp.git", "ref": "<tag>", "sha": "<commit>"}`
    - so new installs and `claude plugin update` get exactly the release, not
-   unreleased work on `main`.
+   unreleased work on `main`. (An HTTPS `url`, not `{"source": "github"}`:
+   Claude Code clones `github` sources over SSH, which fails for anyone
+   without a GitHub SSH key.)
 
 Users with auto-update on for this marketplace get the release automatically;
 others run `claude plugin update jumia-vendor-mcp@jumia-vendor-mcp`. To stay
@@ -512,6 +539,8 @@ src/
                        path; `/plugin configure jumia-vendor-mcp` is the other, via userConfig)
   config.ts          - env/config loading and account discovery
   accounts.ts        - per-account contexts and the rules for which account a tool call uses
+  accountAdmin.ts    - add / edit / rename / delete / test accounts (used by the panel)
+  accounts-cli.ts    - JSON-over-stdin front for accountAdmin.ts that the panel runs
   auth.ts            - OAuth2 refresh-token handling, with rotation persisted via credentials.ts
   reports.ts         - server-side order / returns / pending-shipment summaries (pure, unit-tested)
   http.ts            - rate limiting, retry/backoff, per-service error-shape normalization
@@ -528,6 +557,14 @@ tests/
   accounts.test.ts      - account files/discovery, per-account rotation, lock, account selection
   reports.test.ts       - report windows, summaries, return reasons, order-range slicing
   serverSmoke.test.ts   - server imports cleanly, every tool registers and takes `account`
+  accountAdmin.test.ts  - account add/edit/rename/delete and the panel's CLI; no token ever echoed
+  release.test.ts       - release consistency check and marketplace pinning
+hooks/
+  hooks.json, register.tsx - the /jumia-accounts panel (Claude Code plugin hooks API, early access)
+types/
+  index.d.ts         - the panel's state contract (holds no secrets)
+scripts/
+  release-check.ts, pin-marketplace.ts - used by CI and the release workflow
 ```
 
 Run with `node` directly (Node >= 24's native TypeScript type-stripping) -

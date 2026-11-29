@@ -8,6 +8,10 @@
  * gets exactly the released code, not whatever is on main. Both `ref` and
  * `sha` are set; Claude Code checks out `sha` when both are present, so a
  * moved tag can't change what users install.
+ *
+ * The source is an HTTPS `url`, not `{"source": "github"}`: Claude Code clones
+ * a `github` source over SSH (git@github.com), which fails for anyone without
+ * a GitHub SSH key (confirmed with 0.3.0: "Permission denied (publickey)").
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
@@ -29,7 +33,7 @@ if (!entry) {
   console.error(`marketplace.json has no entry named ${plugin.name}`);
   process.exit(1);
 }
-entry.source = { source: "github", repo, ref: tag, sha };
+entry.source = { source: "url", url: `https://github.com/${repo}.git`, ref: tag, sha };
 
 writeFileSync(file, `${JSON.stringify(marketplace, null, 2)}\n`);
-console.log(`Pinned ${plugin.name} to ${repo}@${tag} (${sha}).`);
+console.log(`Pinned ${plugin.name} to https://github.com/${repo}.git @ ${tag} (${sha}).`);
