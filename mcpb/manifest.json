@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "jumia-vendor-mcp",
   "display_name": "Jumia Vendor Center",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Manage Jumia Vendor Center shops from Claude: catalog, orders, fulfilment, and reports across several accounts.",
   "long_description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs. Works with one or several Vendor Center accounts: accounts set up in Claude Code (/jumia-accounts) or with `node src/setup.ts --account <name>` are stored in ~/.config/jumia-vendor-mcp/ and used here automatically. Optionally enter one account's Client Id and Refresh Token below instead.",
   "author": {
