@@ -12,12 +12,21 @@
  * by setting os.environ before its (necessarily later-evaluated) import.
  */
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { test } from "node:test";
 
-process.env.JUMIA_CLIENT_ID ??= "test-client-id";
-process.env.JUMIA_REFRESH_TOKEN ??= "test-refresh-token";
+// Never read the developer's real ~/.config/jumia-vendor-mcp from a test.
+process.env.JUMIA_CONFIG_DIR = mkdtempSync(path.join(os.tmpdir(), "jumia-mcp-smoke-"));
+process.env.JUMIA_CLIENT_ID = "test-client-id";
+process.env.JUMIA_REFRESH_TOKEN = "test-refresh-token";
+delete process.env.JUMIA_ACCOUNT_NAME;
 
 const serverModule = await import("../src/server.ts");
+const { accountCredentialsPath, writeCredentials } = await import("../src/credentials.ts");
+
+const ACCOUNTLESS = new Set(["check_content_policy", "merge_variant_fragments", "list_accounts"]);
 
 interface InternalRegisteredTool {
   handler: (args: Record<string, unknown>) => Promise<unknown>;
@@ -60,6 +69,10 @@ test("all expected tools are registered", () => {
     "update_consignment",
     "get_consignment_stock",
     "get_payout_statements",
+    "list_accounts",
+    "orders_report",
+    "returns_report",
+    "pending_shipments",
   ];
   const missing = expected.filter((name) => !names.has(name));
   assert.deepEqual(missing, [], `missing tools: ${missing.join(", ")}`);
@@ -89,5 +102,47 @@ test("create_products blocks locally on a known content-policy phrase, before an
         ],
       }),
     (err: Error) => err.message.includes("blacklist") && err.message.includes("sku1"),
+  );
+});
+
+test("every Vendor Center tool takes `account` and rejects an unknown one before doing anything", async () => {
+  const internal = serverModule.server as unknown as InternalMcpServer;
+  for (const [name, tool] of Object.entries(internal._registeredTools)) {
+    if (ACCOUNTLESS.has(name)) continue;
+    await assert.rejects(
+      () => tool.handler({ account: "no-such-account" }),
+      (err: Error) => err.message.includes('Unknown account "no-such-account"'),
+      name,
+    );
+  }
+});
+
+test("list_accounts shows the single env-configured account without exposing secrets", async () => {
+  const internal = serverModule.server as unknown as InternalMcpServer;
+  const result = (await internal._registeredTools.list_accounts.handler({ check: false })) as { content: Array<{ text: string }> };
+  const text = result.content.map((c) => c.text).join("\n");
+  const body = JSON.parse(text);
+  assert.equal(body.accounts.length, 1);
+  assert.equal(body.accounts[0].account, "default");
+  assert.equal(body.accounts[0].clientId, "...ent-id"); // last 6 characters of "test-client-id" only
+  assert.ok(!text.includes("test-refresh-token"));
+});
+
+// Runs last: adds a second account, which changes the rules for everything after it.
+test("with two accounts, tools need `account`, and only report tools accept \"all\"", async () => {
+  await writeCredentials("beta-client", "beta-token", accountCredentialsPath("beta"));
+  const internal = serverModule.server as unknown as InternalMcpServer;
+
+  await assert.rejects(
+    () => internal._registeredTools.list_orders.handler({}),
+    (err: Error) => /2 Jumia accounts are configured \("beta", "default"\)/.test(err.message),
+  );
+  await assert.rejects(
+    () => internal._registeredTools.pack_orders.handler({ account: "all", order_items: [] }),
+    (err: Error) => err.message.includes("only accepted by the report tools"),
+  );
+  await assert.rejects(
+    () => internal._registeredTools.orders_report.handler({}),
+    (err: Error) => err.message.includes('or "all"'),
   );
 });

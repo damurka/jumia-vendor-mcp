@@ -1,27 +1,41 @@
 {
   "name": "jumia-vendor-mcp",
   "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs",
-  "version": "0.2.0",
+  "version": "0.3.0",
+  "license": "MIT",
+  "author": {
+    "name": "damurka",
+    "url": "https://github.com/damurka"
+  },
+  "repository": "https://github.com/damurka/jumia-vendor-mcp",
   "userConfig": {
     "client_id": {
       "type": "string",
       "title": "Jumia Vendor Center Client Id",
-      "description": "From your own Vendor Center account: Settings -> Applications -> a Self Authorization application. Leave unset to use `node src/setup.ts` / ~/.config/jumia-vendor-mcp/credentials.json instead."
+      "description": "From your own Vendor Center account: Settings -> Applications -> a Self Authorization application. Optional: leave unset and add accounts with `node src/setup.ts --account <name>` instead (the way to configure more than one account)."
     },
     "refresh_token": {
       "type": "string",
       "title": "Jumia Vendor Center Refresh Token",
-      "description": "Generated from the same Self Authorization application via 'Generate Token'. Stored in Claude Code's secure credential storage, not in this plugin's files.",
+      "description": "Generated from the same Self Authorization application via 'Generate Token'. Kept in Claude Code's credential storage; once used, the server also keeps the current (rotated) token in that account's file under ~/.config/jumia-vendor-mcp.",
       "sensitive": true
+    },
+    "account_name": {
+      "type": "string",
+      "title": "Account name for these credentials",
+      "description": "Optional short name for the account the Client Id / Refresh Token above belong to, e.g. \"alpha\" (lowercase letters, digits, - or _). Defaults to \"default\". Add other accounts with `node src/setup.ts --account <name>`."
     }
   },
   "mcpServers": {
     "jumia-vendor-center": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/src/server.ts"],
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/src/server.ts"
+      ],
       "env": {
         "JUMIA_CLIENT_ID": "${user_config.client_id}",
-        "JUMIA_REFRESH_TOKEN": "${user_config.refresh_token}"
+        "JUMIA_REFRESH_TOKEN": "${user_config.refresh_token}",
+        "JUMIA_ACCOUNT_NAME": "${user_config.account_name}"
       }
     }
   }

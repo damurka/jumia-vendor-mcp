@@ -6,7 +6,9 @@
  * the same pattern Firebase's CLI uses for its own OAuth refresh token), and
  * validates them against the live token endpoint before saving anything.
  *
- * Run with:  node src/setup.ts
+ * Run with:  node src/setup.ts --account <name>   (one per Vendor Center account)
+ *       or:  node src/setup.ts                    (single account, kept as "default")
+ *       or:  node src/setup.ts --list             (show configured accounts)
  *
  * Each user of this MCP server runs this against their OWN Vendor Center
  * account - register your own Self Authorization application (Settings ->
@@ -18,7 +20,64 @@
 import * as readline from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 
-import { CREDENTIALS_PATH, writeCredentials } from "./credentials.ts";
+import {
+  accountCredentialsPath,
+  assertValidAccountName,
+  DEFAULT_ACCOUNT,
+  legacyCredentialsPath,
+  readCredentials,
+  writeCredentials,
+} from "./credentials.ts";
+import { discoverAccounts } from "./config.ts";
+
+interface CliArgs {
+  account?: string;
+  label?: string;
+  list: boolean;
+  help: boolean;
+}
+
+function parseArgs(argv: string[]): CliArgs {
+  const args: CliArgs = { list: false, help: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const value = (): string => {
+      const v = a.includes("=") ? a.slice(a.indexOf("=") + 1) : argv[++i];
+      if (!v) throw new Error(`${a} needs a value`);
+      return v;
+    };
+    if (a === "--account" || a.startsWith("--account=")) args.account = value();
+    else if (a === "--label" || a.startsWith("--label=")) args.label = value();
+    else if (a === "--list") args.list = true;
+    else if (a === "--help" || a === "-h") args.help = true;
+    else throw new Error(`Unknown argument ${JSON.stringify(a)} - see --help`);
+  }
+  return args;
+}
+
+const USAGE = `Usage:
+  node src/setup.ts --account <name> [--label "Shop name"]   add or replace one account's login
+  node src/setup.ts                                           single-account setup (account "${DEFAULT_ACCOUNT}")
+  node src/setup.ts --list                                    show configured accounts (no secrets)
+
+<name>: lowercase letters, digits, "-" or "_", e.g. "alpha" or "beta". Each account needs its own
+Self Authorization application's Client Id and a freshly generated Refresh Token.`;
+
+async function listAccounts(): Promise<void> {
+  const specs = await discoverAccounts();
+  if (specs.length === 0) {
+    console.log("No accounts configured.");
+    return;
+  }
+  for (const spec of specs) {
+    const stored = await readCredentials(spec.credentialsPath);
+    const clientId = spec.seed?.clientId ?? stored?.client_id;
+    console.log(
+      `${spec.name.padEnd(16)} ${spec.source.padEnd(7)} client ...${clientId ? clientId.slice(-6) : "?"}  ` +
+        `${stored?.label ? `"${stored.label}"  ` : ""}${spec.credentialsPath}`,
+    );
+  }
+}
 
 const DEFAULT_AUTH_BASE_URL = "https://vendor-api.jumia.com";
 
@@ -121,8 +180,35 @@ async function validate(clientId: string, refreshToken: string, authBaseUrl: str
 }
 
 async function main(): Promise<void> {
+  let cli: CliArgs;
+  try {
+    cli = parseArgs(process.argv.slice(2));
+    if (cli.account) assertValidAccountName(cli.account);
+  } catch (e) {
+    console.error(`${(e as Error).message}\n\n${USAGE}`);
+    return process.exit(1);
+  }
+  if (cli.help) {
+    console.log(USAGE);
+    return;
+  }
+  if (cli.list) {
+    await listAccounts();
+    return;
+  }
+
+  // No --account keeps the original single-account file, so existing
+  // installs and docs keep working; it is the account "default".
+  const accountName = cli.account ?? DEFAULT_ACCOUNT;
+  const targetPath = cli.account ? accountCredentialsPath(cli.account) : legacyCredentialsPath();
+
   console.log("jumia-vendor-mcp setup");
-  console.log(`Stores your credentials in ${CREDENTIALS_PATH}, not a project .env file.`);
+  console.log(`Account: ${accountName}`);
+  console.log(`Stores your credentials in ${targetPath}, not a project .env file.`);
+  const existing = await readCredentials(targetPath);
+  if (existing) {
+    console.log(`Note: account "${accountName}" already exists (client ...${existing.client_id.slice(-6)}); it will be replaced.`);
+  }
   console.log(
     "You'll need a Self Authorization application's Client Id, and a freshly-generated Refresh Token, " +
       "from YOUR OWN Vendor Center account: Settings -> Applications.\n",
@@ -150,10 +236,13 @@ async function main(): Promise<void> {
   // The token endpoint rotates the refresh token on every call, including
   // this validation one - store the NEW one, not the one that was typed.
   const newRefreshToken = (body.refresh_token as string | undefined) ?? refreshToken;
-  await writeCredentials(clientId, newRefreshToken);
+  await writeCredentials(clientId, newRefreshToken, targetPath, { label: cli.label });
 
-  console.log(`Validated and saved to ${CREDENTIALS_PATH}.`);
-  console.log("You can now run the server normally.");
+  console.log(`Validated and saved account "${accountName}" to ${targetPath}.`);
+  console.log(
+    "The running server picks it up on its next tool call - use list_accounts to check, and pass " +
+      `account: "${accountName}" to tools once more than one account is configured.`,
+  );
   if (authBaseUrl !== DEFAULT_AUTH_BASE_URL) {
     console.log(
       `\nNote: ${authBaseUrl} is not stored anywhere - set JUMIA_AUTH_BASE_URL=${authBaseUrl} (and ` +

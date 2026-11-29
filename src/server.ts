@@ -17,8 +17,14 @@
  *   8. print_shipping_labels (+ pack/ready-to-ship/shipment-providers)   - fulfillment
  *   + everything else discovered while building this: shops, brands, categories,
  *     attributes, stock, consignment (warehouse inbound), payouts, feed status polling.
+ *   + list_accounts / orders_report / returns_report / pending_shipments - several
+ *     Vendor Center accounts at once, with server-side summaries (see accounts.ts, reports.ts)
  *
  * IMPORTANT / read before wiring this into anything automated:
+ *
+ *   * Several accounts can be configured. Every tool then needs an explicit
+ *     `account` - there is no default, so nothing lands on the wrong shop -
+ *     and only the read-only report tools accept "all". See registerTool().
  *
  *   * There is NO delete endpoint for products in the published API. `status`
  *     can only be set to ACTIVE or INACTIVE by a seller; DELETED is a
@@ -53,58 +59,182 @@
  *     with no variants, despite the published schema marking it optional -
  *     set it equal to sellerSku for a non-variant listing.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod";
 
+import {
+  type AccountContext,
+  AccountRegistry,
+  assertShopInAccount,
+  cachedShops,
+  runForAccounts,
+} from "./accounts.ts";
 import { AuditLog } from "./audit.ts";
 import { TokenManager } from "./auth.ts";
 import { CatalogCache } from "./catalogCache.ts";
 import { VendorApiClient } from "./client.ts";
-import { loadSettings, type Settings } from "./config.ts";
+import { discoverAccounts, loadAccountSettings } from "./config.ts";
+import { ALL_ACCOUNTS, readCredentials } from "./credentials.ts";
 import * as heuristics from "./heuristics.ts";
 import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
-import { Mutex } from "./util/mutex.ts";
+import * as reports from "./reports.ts";
+
+/** Single source of truth is plugin.json; scripts/release-check.ts keeps package.json in step with it. */
+const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
 export const server = new McpServer(
-  { name: "jumia-vendor-center", version: "0.2.0" },
+  { name: "jumia-vendor-center", version: VERSION },
   {
     instructions:
       "Tools for Jumia Vendor Center (GPM catalog + GOP order APIs). Read each tool's description before " +
       "using it - several document real limitations of the underlying API (no delete, no merge, which " +
-      "product fields are actually updatable) that change what 'success' looks like.",
+      "product fields are actually updatable) that change what 'success' looks like. Several Vendor " +
+      "Center accounts may be configured: call list_accounts first, pass `account` to every tool when " +
+      "there is more than one, and prefer orders_report / returns_report / pending_shipments (which " +
+      'accept account "all") over paging list_orders for summaries.',
   },
 );
 
-// -- Lazy singleton: built on first tool call, not at import time (matters
-// for the smoke test, which imports this module without real credentials
-// present). Guarded by a Mutex the same way the Python version used a
-// double-checked-locking asyncio.Lock.
-let ctx: { client: VendorApiClient; audit: AuditLog } | null = null;
-const ctxLock = new Mutex();
+// ======================================================================
+// Accounts
+// ======================================================================
+//
+// One context per configured Vendor Center account, built lazily on first
+// use (not at import time - the smoke test imports this module without real
+// credentials). See accounts.ts for the selection rules and config.ts for
+// where accounts come from.
 
-async function getCtx(): Promise<{ client: VendorApiClient; audit: AuditLog }> {
-  if (ctx) return ctx;
-  return ctxLock.runExclusive(async () => {
-    if (ctx) return ctx;
-    const settings: Settings = await loadSettings();
+export const registry = new AccountRegistry(
+  () => discoverAccounts(),
+  async (spec): Promise<AccountContext> => {
+    const settings = await loadAccountSettings(spec);
     const tokenManager = new TokenManager(settings);
     const http = new VendorApiHttp(settings.apiBaseUrl, tokenManager, {
       rateLimitRps: settings.rateLimitRps,
       rateLimitRpm: settings.rateLimitRpm,
     });
-    const catalogCache = new CatalogCache();
-    const client = new VendorApiClient(http, catalogCache);
-    const audit = new AuditLog(settings.auditLogPath);
-    ctx = { client, audit };
-    return ctx;
-  });
+    const client = new VendorApiClient(http, new CatalogCache());
+    const audit = new AuditLog(settings.auditLogPath, spec.name);
+    return { name: spec.name, settings, client, audit, shops: cachedShops(() => client.getShops()) };
+  },
+);
+
+/**
+ * The account(s) the current tool call was resolved to, set by registerTool's
+ * wrapper, plus the call's `shop_id` (if any) so getCtx() can check it.
+ */
+const accountScope = new AsyncLocalStorage<{ names: string[]; shopId?: string; shopChecked?: boolean }>();
+
+/**
+ * The single account the running tool call targets. The first time a call
+ * asks for it, a `shop_id` argument is checked against that account's shops,
+ * so nothing is ever sent for a shop under a different account. Doing it
+ * here (rather than up front) keeps purely local validation - e.g. the
+ * content-policy check - ahead of any network call.
+ */
+async function getCtx(): Promise<AccountContext> {
+  const scope = accountScope.getStore();
+  if (!scope || scope.names.length !== 1) {
+    throw new Error("Internal error: this tool must run against exactly one account.");
+  }
+  const ctx = await registry.get(scope.names[0]);
+  if (scope.shopId && !scope.shopChecked) {
+    await assertShopInAccount(ctx, scope.shopId);
+    scope.shopChecked = true;
+  }
+  return ctx;
 }
 
-function jsonResult(value: unknown) {
+/** Tools that change state on Vendor Center (or are audited as if they did). */
+const WRITE_TOOLS = new Set([
+  "deactivate_products",
+  "create_products",
+  "update_products",
+  "update_price",
+  "update_stock",
+  "sync_products",
+  "cancel_order_items",
+  "pack_orders",
+  "pack_orders_v2",
+  "mark_ready_to_ship",
+  "print_shipping_labels",
+  "create_consignment",
+  "update_consignment",
+]);
+
+/** Read-only report tools: the only ones that accept account "all" or a comma-separated list. */
+const REPORT_TOOLS = new Set(["orders_report", "returns_report", "pending_shipments"]);
+
+/** Pure helpers and account management - no Vendor Center account involved. */
+const ACCOUNTLESS_TOOLS = new Set(["check_content_policy", "merge_variant_fragments", "list_accounts"]);
+
+const ACCOUNT_DESCRIPTION =
+  "Which configured Jumia account (see list_accounts) to use. Optional when only one account is " +
+  "configured; required when there are several - there is no default.";
+
+type ToolResult = { content: Array<{ type: "text"; text: string }> };
+
+async function accountLabel(ctx: AccountContext): Promise<string> {
+  try {
+    const shops = await ctx.shops();
+    const names = shops.map((s) => `${s.name}${s.businessClients?.[0]?.shortCode ? ` (${s.businessClients[0].shortCode})` : ""}`);
+    return `Account: ${ctx.name}${names.length ? ` - ${names.join(", ")}` : ""}`;
+  } catch {
+    return `Account: ${ctx.name}`;
+  }
+}
+
+/**
+ * Registers a tool with the account plumbing every tool needs:
+ *   - adds an optional `account` argument to its schema (except ACCOUNTLESS_TOOLS);
+ *   - resolves it (accounts.ts rules: required when several accounts exist,
+ *     "all"/lists only for REPORT_TOOLS) and runs the handler in that scope;
+ *   - for single-account tools, rejects a `shop_id` that belongs to another account;
+ *   - prefixes the result with the account and shop name for write tools, and
+ *     for every tool once more than one account is configured.
+ */
+function registerTool<S extends z.ZodRawShape>(
+  name: string,
+  config: { description: string; inputSchema: z.ZodObject<S> },
+  handler: (args: z.infer<z.ZodObject<S>>) => Promise<ToolResult>,
+): void {
+  if (ACCOUNTLESS_TOOLS.has(name)) {
+    server.registerTool(name, config, handler as never);
+    return;
+  }
+  const isReport = REPORT_TOOLS.has(name);
+  const description =
+    config.description +
+    (isReport
+      ? `\n\n\`account\`: one account, a comma-separated list, or "${ALL_ACCOUNTS}" for every configured account.`
+      : "\n\n`account`: " + ACCOUNT_DESCRIPTION);
+  const inputSchema = config.inputSchema.extend({ account: z.string().optional().describe(ACCOUNT_DESCRIPTION) });
+
+  server.registerTool(name, { description, inputSchema }, (async (rawArgs: Record<string, unknown>) => {
+    const { account, ...args } = rawArgs;
+    const names = await registry.resolve(typeof account === "string" ? account : undefined, { allowMultiple: isReport });
+    const shopId = !isReport && typeof args.shop_id === "string" && args.shop_id ? args.shop_id : undefined;
+    return accountScope.run({ names, shopId }, async () => {
+      if (isReport) return handler(args as z.infer<z.ZodObject<S>>);
+
+      const result = await handler(args as z.infer<z.ZodObject<S>>);
+      const several = (await registry.specs()).length > 1;
+      if (several || WRITE_TOOLS.has(name)) {
+        const ctx = await registry.get(names[0]);
+        return { ...result, content: [{ type: "text" as const, text: await accountLabel(ctx) }, ...result.content] };
+      }
+      return result;
+    });
+  }) as never);
+}
+
+function jsonResult(value: unknown): ToolResult {
   return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
 }
 
@@ -171,7 +301,7 @@ async function withAudit<T>(client: VendorApiClient, audit: AuditLog, action: st
 // Reference data
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "list_shops",
   { description: "List every shop under the authenticated Vendor Center account.", inputSchema: z.object({}) },
   async () => {
@@ -180,7 +310,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "list_brands",
   {
     description: "List brand codes/names known to the catalog (paginated).",
@@ -192,7 +322,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "list_categories",
   {
     description:
@@ -211,7 +341,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "get_attribute_set",
   {
     description:
@@ -229,7 +359,7 @@ server.registerTool(
 // 1. Find outdated products
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "find_outdated_products",
   {
     description:
@@ -316,7 +446,7 @@ const deactivateProductItem = z.object({
   business_client_code: z.string().optional(),
 });
 
-server.registerTool(
+registerTool(
   "deactivate_products",
   {
     description:
@@ -373,7 +503,7 @@ server.registerTool(
 // 3 & 4. Create / update products
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "create_products",
   {
     description:
@@ -421,8 +551,8 @@ server.registerTool(
     inputSchema: z.object({ shop_id: z.string(), products: z.array(z.record(z.string(), z.unknown())) }),
   },
   async ({ shop_id, products }) => {
-    const { client, audit } = await getCtx();
     assertContentPolicy(products as JsonRecord[]);
+    const { client, audit } = await getCtx();
     const result = await withAudit(client, audit, "create_products", { shopId: shop_id, count: products.length }, () =>
       client.createProducts(shop_id, products),
     );
@@ -430,7 +560,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "update_products",
   {
     description:
@@ -451,7 +581,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "update_price",
   {
     description:
@@ -467,7 +597,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "update_stock",
   {
     description: 'Update stock (async feed). Each item: {"sellerSku", "id", "stock"}.',
@@ -480,7 +610,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "get_feed_status",
   {
     description:
@@ -499,7 +629,7 @@ server.registerTool(
 // 5. Keep products up to date (diff + push)
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "sync_products",
   {
     description:
@@ -620,7 +750,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "list_products",
   {
     description: "One page of GET /catalog/products with the documented filters. Use `token` from the previous response to get the next page.",
@@ -650,7 +780,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "get_stock",
   {
     description: "One page of GET /catalog/stock.",
@@ -670,7 +800,7 @@ server.registerTool(
 // 6. Find duplicate ("posted twice") products
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "find_duplicate_products",
   {
     description:
@@ -709,7 +839,7 @@ server.registerTool(
 // one product with a color variation
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "find_variant_fragments",
   {
     description:
@@ -748,7 +878,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "merge_variant_fragments",
   {
     description:
@@ -785,7 +915,7 @@ server.registerTool(
 // 6c. Content policy pre-check
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "check_content_policy",
   {
     description:
@@ -806,7 +936,7 @@ server.registerTool(
 // 7. Orders
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "list_orders",
   {
     description:
@@ -830,7 +960,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "get_order_items",
   {
     description: "GET /orders/items for a specific order.",
@@ -842,7 +972,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "cancel_order_items",
   {
     description:
@@ -863,7 +993,7 @@ server.registerTool(
 // 8. Fulfillment / labels
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "get_shipment_providers",
   {
     description:
@@ -877,7 +1007,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "pack_orders",
   {
     description:
@@ -892,7 +1022,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "pack_orders_v2",
   {
     description:
@@ -907,7 +1037,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "mark_ready_to_ship",
   {
     description: "Mark packed order items ready to ship.",
@@ -922,7 +1052,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "print_shipping_labels",
   {
     description:
@@ -944,7 +1074,7 @@ server.registerTool(
 // Consignment (shipping YOUR inventory in to Jumia's warehouses) & Payments
 // ======================================================================
 
-server.registerTool(
+registerTool(
   "create_consignment",
   {
     description:
@@ -967,7 +1097,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "update_consignment",
   {
     description: "Update a consignment's shipping status. Dates are 'yyyy-MM-dd'.",
@@ -1004,7 +1134,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "get_consignment_stock",
   {
     description: "Check received/quarantined/defective/canceled/returned/failed counts for stock sent to a Jumia warehouse.",
@@ -1016,7 +1146,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   "get_payout_statements",
   {
     description:
@@ -1034,6 +1164,166 @@ server.registerTool(
   async ({ created_after, page, size, paid, country, currency }) => {
     const { client } = await getCtx();
     return jsonResult(await client.getPayoutStatements({ createdAfter: created_after, page, size, paid, country, currency }));
+  },
+);
+
+// ======================================================================
+// Accounts & cross-account reports
+// ======================================================================
+
+registerTool(
+  "list_accounts",
+  {
+    description:
+      "List every configured Jumia Vendor Center account: its name (what you pass as `account` to every " +
+      "other tool), where its credentials are stored, and - with check=true, the default - whether its " +
+      "login works and which shops it can see. Add an account by running `node src/setup.ts --account " +
+      "<name>` in a terminal (never paste refresh tokens into chat).",
+    inputSchema: z.object({ check: z.boolean().default(true) }),
+  },
+  async ({ check }) => {
+    const specs = await registry.specs();
+    const accounts = await Promise.all(
+      specs.map(async (spec) => {
+        const stored = await readCredentials(spec.credentialsPath);
+        const clientId = spec.seed?.clientId ?? stored?.client_id;
+        const entry: Record<string, unknown> = {
+          account: spec.name,
+          source: spec.source,
+          credentialsPath: spec.credentialsPath,
+          label: stored?.label ?? null,
+          clientId: clientId ? `...${clientId.slice(-6)}` : null,
+        };
+        if (check) {
+          try {
+            const ctx = await registry.get(spec.name);
+            entry.loginOk = true;
+            entry.shops = (await ctx.shops()).map((s) => ({
+              id: s.id,
+              name: s.name,
+              countries: (s.businessClients ?? []).map((b: JsonRecord) => `${b.countryCode} ${b.shortCode ?? ""}`.trim()),
+            }));
+          } catch (e) {
+            entry.loginOk = false;
+            entry.error = (e as Error).message;
+          }
+        }
+        return entry;
+      }),
+    );
+    return jsonResult({
+      accounts,
+      note:
+        accounts.length > 1
+          ? "Several accounts are configured: every tool needs `account`; report tools also accept \"all\"."
+          : "One account is configured: `account` may be omitted.",
+    });
+  },
+);
+
+const windowSchema = {
+  period: z
+    .enum(["today", "yesterday", "this_week", "last_week", "last_7_days", "this_month", "last_30_days"])
+    .optional()
+    .describe("Reporting window; default this_week (Monday 00:00 local time to now). Ignored if since/until are given."),
+  since: z.string().optional().describe("Window start date, YYYY-MM-DD, local time."),
+  until: z.string().optional().describe("Window end date (inclusive), YYYY-MM-DD, local time."),
+  utc_offset_hours: z.number().default(3).describe("Local time zone offset used for the window; default 3 (EAT, Kenya)."),
+};
+
+function currentAccounts(): string[] {
+  const names = accountScope.getStore()?.names;
+  if (!names?.length) throw new Error("Internal error: report ran without an account scope.");
+  return names;
+}
+
+registerTool(
+  "orders_report",
+  {
+    description:
+      "Order summary per account (and combined across accounts), computed server-side so it works for " +
+      "hundreds of orders: for the window, how many orders reached each status (DELIVERED, FAILED, " +
+      "RETURNED, CANCELED, ...) with item counts and amounts; how many were placed; and, as of now, how " +
+      "many are still open (PENDING / READY_TO_SHIP / SHIPPED, with SHIPPED aged by days since placed).\n\n" +
+      "Vendor Center has no delivered/returned date, so an order's status date is its last update " +
+      "(updatedAt). Only orders created within `lookback_days` before the window start are scanned; " +
+      "`coverage` says how many were scanned and whether the scan was truncated. Amounts are " +
+      "totalAmountLocal (item + shipping) per currency.",
+    inputSchema: z.object({
+      ...windowSchema,
+      lookback_days: z.number().int().default(60),
+      max_orders: z.number().int().default(10_000),
+    }),
+  },
+  async ({ period, since, until, utc_offset_hours, lookback_days, max_orders }) => {
+    const window = reports.resolveWindow({ period, since, until, utcOffsetHours: utc_offset_hours });
+    const results = await runForAccounts(registry, currentAccounts(), (ctx) =>
+      reports.ordersReport(ctx.client, window, { lookbackDays: lookback_days, maxOrders: max_orders }),
+    );
+    const ok = results.filter((r) => r.ok && r.value).map((r) => r.value!.summary);
+    return jsonResult({
+      window: results.find((r) => r.ok)?.value?.window ?? null,
+      accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
+      ...(results.length > 1 ? { combined: reports.combineOrderSummaries(ok) } : {}),
+    });
+  },
+);
+
+registerTool(
+  "returns_report",
+  {
+    description:
+      "Failed deliveries and returns per account for the window, with Jumia's reason for each item and " +
+      "the amounts: totals by status, items grouped by (status, reason), and - unless include_rows=false " +
+      "- one row per item (order number, product, SKU, amounts, reason, Jumia's verification comment, " +
+      "damage responsibility). Includes the returned items of mixed-status orders.\n\n" +
+      "`batchUpdates` lists status timestamps shared by many orders at once - usually a Jumia bulk " +
+      "update of old orders rather than this week's activity, so read those totals with care. Fetches " +
+      "item details for up to max_orders_with_items orders per account (one API call each).",
+    inputSchema: z.object({
+      ...windowSchema,
+      lookback_days: z.number().int().default(90),
+      max_orders_with_items: z.number().int().default(300),
+      include_rows: z.boolean().default(true),
+    }),
+  },
+  async ({ period, since, until, utc_offset_hours, lookback_days, max_orders_with_items, include_rows }) => {
+    const window = reports.resolveWindow({ period, since, until, utcOffsetHours: utc_offset_hours });
+    const results = await runForAccounts(registry, currentAccounts(), (ctx) =>
+      reports.returnsReport(ctx.client, window, {
+        lookbackDays: lookback_days,
+        maxOrdersWithItems: max_orders_with_items,
+        includeRows: include_rows,
+      }),
+    );
+    return jsonResult({
+      accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
+    });
+  },
+);
+
+registerTool(
+  "pending_shipments",
+  {
+    description:
+      "Orders not yet handed to Jumia, per account, oldest first, with product names: `toPack` " +
+      "(PENDING, yours to pack), `readyToShip` (packed, awaiting handover) and `atJumiaWarehouse` " +
+      "(PENDING but fulfilled by Jumia - nothing for you to do). Each order lists its order item ids, " +
+      "which pack_orders / mark_ready_to_ship need. Read-only.",
+    inputSchema: z.object({
+      lookback_days: z.number().int().default(30),
+      utc_offset_hours: z.number().default(3),
+    }),
+  },
+  async ({ lookback_days, utc_offset_hours }) => {
+    const results = await runForAccounts(registry, currentAccounts(), (ctx) =>
+      reports.pendingShipments(ctx.client, { lookbackDays: lookback_days, utcOffsetHours: utc_offset_hours }),
+    );
+    const ok = results.filter((r) => r.ok && r.value).map((r) => r.value!.groups);
+    return jsonResult({
+      accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
+      ...(results.length > 1 ? { combined: reports.combineMoneyBuckets(ok) } : {}),
+    });
   },
 );
 
