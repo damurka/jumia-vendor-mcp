@@ -266,6 +266,21 @@ export interface SubscribeItem {
   promotionSlotSid: string;
 }
 
+/**
+ * The price the product sells at right now: its sale price if one is running
+ * (no dates, or now within them) and lower than the regular price, else the
+ * regular price. Jumia requires a promo price below this "current price".
+ */
+export function currentPrice(p: JsonRecord, now: number = Date.now()): number {
+  const bc = p.businessClients?.[0] ?? {};
+  const regular = Number(bc.price ?? p.price);
+  const sale = Number(bc.salePrice ?? p.salePrice);
+  const start = Date.parse(String(bc.salePriceStartAt ?? p.salePriceStartAt ?? ""));
+  const end = Date.parse(String(bc.salePriceEndAt ?? p.salePriceEndAt ?? ""));
+  const running = (Number.isNaN(start) || start <= now) && (Number.isNaN(end) || now <= end);
+  return Number.isFinite(sale) && sale > 0 && running && (!Number.isFinite(regular) || sale < regular) ? sale : regular;
+}
+
 /** The campaign's minimum available stock (eligibility criterion), default 1. */
 export function minStockOf(promotion: JsonRecord): number {
   for (const block of promotion.promotionEligibilityCriteria ?? []) {
@@ -282,7 +297,8 @@ export function minStockOf(promotion: JsonRecord): number {
 /**
  * The products to submit for one campaign at `discountPercent` off, the way the
  * portal's "Store discount" does it: current stock as promo stock, only items
- * with enough stock, promo price rounded down to whole currency units (so the
+ * with enough stock, promo price = current price (sale price if one is
+ * running) minus the discount, rounded down to whole currency units (so the
  * discount is never less than asked). Products the discount would push below
  * their minimum selling price are skipped, not discounted less.
  */
@@ -294,7 +310,7 @@ export function buildSubscription(
   const skipped: Array<{ sellerSku: string; reason: string }> = [];
   for (const p of products) {
     const sku = String(p.sellerSku ?? p.sid);
-    const price = Number(p.businessClients?.[0]?.price ?? p.price);
+    const price = currentPrice(p);
     const stock = Number(p.stock);
     const minimum = Number(p.businessClients?.[0]?.minimumSellingPrice);
     if (!Number.isFinite(stock) || stock < options.minStock) {

@@ -130,3 +130,15 @@ test("minStockOf reads the campaign's available_stock criterion", async () => {
   assert.equal(minStockOf({ promotionEligibilityCriteria: [{ type: "product", criterias: [{ name: "available_stock", values: ["5"] }] }] }), 5);
   assert.equal(minStockOf({}), 1);
 });
+
+test("currentPrice uses a running sale price; the discount is taken off it", async () => {
+  const { currentPrice, buildSubscription } = await import("../src/internal.ts");
+  const now = Date.parse("2026-11-29T12:00:00Z");
+  const bc = (o: object) => ({ businessClients: [{ code: "jumia-ke", ...o }] });
+  assert.equal(currentPrice(bc({ price: 2000, salePrice: 1700 }), now), 1700);
+  assert.equal(currentPrice(bc({ price: 2000, salePrice: 1700, salePriceEndAt: "2026-11-01T00:00:00Z" }), now), 2000);
+  assert.equal(currentPrice(bc({ price: 2000, salePrice: 1700, salePriceStartAt: "2026-12-01T00:00:00Z" }), now), 2000);
+  assert.equal(currentPrice(bc({ price: 2000, salePrice: null }), now), 2000);
+  const { items } = buildSubscription([{ sid: "x", sellerSku: "X", stock: 10, ...bc({ price: 2000, salePrice: 1700 }) }], { discountPercent: 10, slotSid: "s", minStock: 5 });
+  assert.equal(items[0]!.price, 1530);
+});
