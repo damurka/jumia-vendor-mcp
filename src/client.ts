@@ -313,12 +313,12 @@ export class VendorApiClient {
    * API's idea of "removing" a product is setting it INACTIVE per business
    * client, not deleting it). Treat anything calling itself
    * "deleteProduct" in this server as an alias for "deactivate" - see the
-   * README for why.
+   * docs/REFERENCE.md for why.
    *
    * IMPORTANT (confirmed live): the `id` here must be the *variation* id
    * (from `variations[].id` on a getProducts response), NOT the top-level
    * product-set `id` - passing the product-set id fails with "Product by
-   * Sid [...] not found." This bit us in production; see the README.
+   * Sid [...] not found." This bit us in production; see docs/REFERENCE.md.
    */
   async updateStatus(products: JsonRecord[]): Promise<JsonRecord> {
     const resp = await this.http.request("POST", "/feeds/products/status", { jsonBody: { products } });

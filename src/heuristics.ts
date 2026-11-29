@@ -7,7 +7,7 @@
  * specifically so they can be unit-tested without touching the network (see
  * tests/heuristics.test.ts).
  *
- * Read the README's "what's left out" section before trusting these blindly:
+ * Read the Limitations in docs/REFERENCE.md before trusting these blindly:
  * neither "outdated" nor "duplicate" is something Jumia's API defines, so
  * these encode a reasonable default definition that you should tune (or
  * override) for your own catalog.
@@ -297,7 +297,7 @@ export interface FindDuplicateCandidatesOptions {
  *      URLs - a softer signal for catalogs that don't populate a barcode.
  *
  * This does NOT merge anything - Jumia's seller API has no merge operation
- * (see the README). It only reports clusters, each with a suggestedCanonical
+ * (see docs/REFERENCE.md). It only reports clusters, each with a suggestedCanonical
  * pick (live somewhere + oldest wins) so a human can decide, then call
  * deactivateProducts() on the ones being dropped.
  */

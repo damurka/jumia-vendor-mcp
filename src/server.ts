@@ -4,7 +4,7 @@
  *
  * Run with:  node src/server.ts
  * (or point an MCP client - Claude Desktop, Claude Code, etc - at this
- * module; see README.md for the client config snippet.)
+ * module; see docs/DEVELOPMENT.md for the client config snippet.)
  *
  * Tool naming maps directly to the requirements this was built for:
  *   1. find_outdated_products      - flag stale/rejected/dead listings (heuristic, read-only)

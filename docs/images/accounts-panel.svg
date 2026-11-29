@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="380" viewBox="0 0 900 380" font-family="Consolas, Menlo, 'DejaVu Sans Mono', monospace">
+  <title>The /jumia-accounts panel: the account list, and one account opened for editing (illustration)</title>
+  <rect width="900" height="380" rx="12" fill="#ffffff"/>
+
+  <!-- List view -->
+  <text x="24" y="30" font-size="14" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" fill="#1f2328">1. Run /jumia-accounts - your accounts</text>
+  <rect x="24" y="44" width="410" height="312" rx="8" fill="#0d1117" stroke="#30363d"/>
+  <rect x="24" y="44" width="410" height="30" rx="8" fill="#161b22"/>
+  <text x="40" y="64" font-size="13" fill="#e6edf3">Jumia accounts</text>
+  <text x="40" y="98" font-size="12" fill="#7d8590">Select an account to edit it. Tokens are</text>
+  <text x="40" y="114" font-size="12" fill="#7d8590">never shown or sent to Claude.</text>
+  <rect x="34" y="130" width="390" height="26" rx="4" fill="#1f6feb" opacity="0.35"/>
+  <text x="40" y="148" font-size="13" fill="#e6edf3">1. shop-one</text>
+  <text x="150" y="148" font-size="12" fill="#7d8590">Shop One - client ...a1b2c3</text>
+  <text x="40" y="178" font-size="13" fill="#e6edf3">2. shop-two</text>
+  <text x="150" y="178" font-size="12" fill="#7d8590">Shop Two - client ...d4e5f6</text>
+  <text x="40" y="226" font-size="13" fill="#3fb950">[ + Add account ]</text>
+  <text x="210" y="226" font-size="13" fill="#e6edf3">[ Refresh ]</text>
+  <text x="40" y="270" font-size="12" fill="#7d8590">Keys: 1-9 open an account, a = add,</text>
+  <text x="40" y="286" font-size="12" fill="#7d8590">r = refresh</text>
+
+  <!-- Edit view -->
+  <text x="466" y="30" font-size="14" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-weight="700" fill="#1f2328">2. Select an account - edit only that one</text>
+  <rect x="466" y="44" width="410" height="312" rx="8" fill="#0d1117" stroke="#30363d"/>
+  <rect x="466" y="44" width="410" height="30" rx="8" fill="#161b22"/>
+  <text x="482" y="64" font-size="13" fill="#e6edf3">Jumia accounts</text>
+  <text x="482" y="100" font-size="13" font-weight="700" fill="#e6edf3">Account: shop-one</text>
+  <text x="482" y="132" font-size="12" fill="#7d8590">Name</text>
+  <rect x="592" y="118" width="268" height="22" rx="3" fill="#161b22" stroke="#30363d"/>
+  <text x="600" y="134" font-size="12" fill="#e6edf3">shop-one</text>
+  <text x="482" y="164" font-size="12" fill="#7d8590">Shop label</text>
+  <rect x="592" y="150" width="268" height="22" rx="3" fill="#161b22" stroke="#30363d"/>
+  <text x="600" y="166" font-size="12" fill="#e6edf3">Shop One</text>
+  <text x="482" y="196" font-size="12" fill="#7d8590">Client Id</text>
+  <rect x="592" y="182" width="268" height="22" rx="3" fill="#161b22" stroke="#30363d"/>
+  <text x="600" y="198" font-size="12" fill="#6e7681">...a1b2c3 (leave blank to keep)</text>
+  <text x="482" y="228" font-size="12" fill="#7d8590">Refresh token</text>
+  <rect x="592" y="214" width="268" height="22" rx="3" fill="#161b22" stroke="#30363d"/>
+  <text x="600" y="230" font-size="12" fill="#6e7681">stored (type to replace)</text>
+  <text x="482" y="272" font-size="13" fill="#3fb950">[ Save ]</text>
+  <text x="560" y="272" font-size="13" fill="#e6edf3">[ Test login ]</text>
+  <text x="680" y="272" font-size="13" fill="#f85149">[ Delete ]</text>
+  <text x="772" y="272" font-size="13" fill="#e6edf3">[ Back ]</text>
+  <text x="482" y="310" font-size="12" fill="#7d8590">Test login shows the shop(s) this login</text>
+  <text x="482" y="326" font-size="12" fill="#7d8590">reaches - check it's the right shop.</text>
+</svg>
