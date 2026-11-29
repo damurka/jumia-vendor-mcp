@@ -23,12 +23,12 @@ import { VendorApiHttp } from "./http.ts";
 export interface AccountSummary {
   name: string;
   label: string | null;
-  /** Where the account comes from: its own file, the 0.2.0 credentials.json, or only /plugin configure. */
+  /** Where the account comes from: its own file, the 0.2.0 credentials.json, or only environment variables. */
   source: AccountSpec["source"];
   credentialsPath: string;
   clientIdTail: string | null;
   hasToken: boolean;
-  /** Credentials are also set in /plugin configure (env); deleting the file doesn't remove those. */
+  /** Credentials are also set by environment variables; deleting the file doesn't remove those. */
   setInPluginConfig: boolean;
 }
 

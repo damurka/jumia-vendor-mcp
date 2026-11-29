@@ -72,9 +72,6 @@ clone and an installed plugin share accounts. To keep development accounts
 separate, set `JUMIA_CONFIG_DIR` to another folder for both the setup script
 and the server.
 
-`/plugin configure jumia-vendor-mcp` also works when the clone is installed
-as a local marketplace.
-
 ## Other MCP clients
 
 For Cursor, Windsurf, Cline, Zed, or any other MCP client that isn't
@@ -184,8 +181,8 @@ src/
   util/mutex.ts      - promise-chaining async mutex (no built-in JS equivalent of asyncio.Lock)
   credentials.ts     - per-user credential files, one per account (Firebase-CLI style), outside the
                        project, plus the cross-process lock used during token refresh
-  setup.ts           - `node src/setup.ts [--account <name>]`, the one-time interactive login (CLI
-                       path; `/plugin configure jumia-vendor-mcp` is the other, via userConfig)
+  setup.ts           - `node src/setup.ts [--account <name>]`, adds an account from a terminal
+                       (Claude Desktop only / other MCP clients; Claude Code uses /jumia-accounts)
   config.ts          - env/config loading and account discovery
   accounts.ts        - per-account contexts and the rules for which account a tool call uses
   accountAdmin.ts    - add / edit / rename / delete / test accounts (used by the panel)

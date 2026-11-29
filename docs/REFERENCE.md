@@ -32,7 +32,7 @@ Where accounts come from (`src/config.ts`):
 |---|---|---|
 | `~/.config/jumia-vendor-mcp/accounts/<name>.json` (from `setup.ts --account`) | `<name>` | that file |
 | `~/.config/jumia-vendor-mcp/credentials.json` (0.2.0 / plain `setup.ts`) | `default` | that file |
-| `/plugin configure` fields, or `JUMIA_CLIENT_ID` + `JUMIA_REFRESH_TOKEN` | `JUMIA_ACCOUNT_NAME` (plugin field "Account name"), else `default` | that account's file |
+| `JUMIA_CLIENT_ID` + `JUMIA_REFRESH_TOKEN` environment variables (other MCP clients) | `JUMIA_ACCOUNT_NAME`, else `default` | that account's file |
 
 How tools pick an account:
 
@@ -50,9 +50,9 @@ How tools pick an account:
 
 Moving from a single 0.2.0 install: nothing to do - `credentials.json` keeps
 working as `default`. To name it, move it to `accounts/<name>.json`. Then add
-the other accounts with `setup.ts --account`.
+the other accounts with `/jumia-accounts` → Add account (or `setup.ts --account` outside Claude Code).
 
-Credentials configured through `/plugin configure` (or env vars) are matched by
+Credentials given as environment variables (other MCP clients) are matched by
 Client Id: if the stored file for that account belongs to the same Client Id,
 its (newer, rotated) token is used; if it belongs to a different one, the newly
 configured credentials win and replace it. (0.2.0 always preferred the stored
