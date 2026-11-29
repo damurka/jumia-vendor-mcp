@@ -4,6 +4,16 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in docs/DEVELOPMENT.md.
 
+## [0.3.4]
+
+### Changed
+- **The Claude Desktop extension has no settings fields any more.** It uses
+  the accounts already set up on the computer (`~/.config/jumia-vendor-mcp/`),
+  added with `/jumia-accounts` in Claude Code or `node src/setup.ts --account
+  <name>` - which, for Claude Desktop only, can be run from the extension's
+  folder (Developer > Extensions > Open Extensions Folder). Removes the
+  one-account Client Id / Refresh Token / Account name fields.
+
 ## [0.3.3]
 
 ### Added

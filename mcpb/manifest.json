@@ -2,9 +2,9 @@
   "manifest_version": "0.3",
   "name": "jumia-vendor-mcp",
   "display_name": "Jumia Vendor Center",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Manage Jumia Vendor Center shops from Claude: catalog, orders, fulfilment, and reports across several accounts.",
-  "long_description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs. Works with one or several Vendor Center accounts: accounts set up in Claude Code (/jumia-accounts) or with `node src/setup.ts --account <name>` are stored in ~/.config/jumia-vendor-mcp/ and used here automatically. Optionally enter one account's Client Id and Refresh Token below instead.",
+  "long_description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs. Works with one or several Vendor Center accounts. Accounts are managed outside this extension and stored in ~/.config/jumia-vendor-mcp/: add them in Claude Code with /jumia-accounts, or run `node src/setup.ts --account <name>` from this extension's folder (Claude Desktop > Developer > Extensions > Open Extensions Folder). Nothing to fill in here.",
   "author": {
     "name": "damurka",
     "url": "https://github.com/damurka"
@@ -17,43 +17,29 @@
   "documentation": "https://github.com/damurka/jumia-vendor-mcp#claude-desktop-app",
   "support": "https://github.com/damurka/jumia-vendor-mcp/issues",
   "license": "MIT",
-  "keywords": ["jumia", "ecommerce", "vendor-center", "orders", "catalog"],
+  "keywords": [
+    "jumia",
+    "ecommerce",
+    "vendor-center",
+    "orders",
+    "catalog"
+  ],
   "server": {
     "type": "node",
     "entry_point": "src/server.ts",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/src/server.ts"],
-      "env": {
-        "JUMIA_CLIENT_ID": "${user_config.client_id}",
-        "JUMIA_REFRESH_TOKEN": "${user_config.refresh_token}",
-        "JUMIA_ACCOUNT_NAME": "${user_config.account_name}"
-      }
-    }
-  },
-  "user_config": {
-    "client_id": {
-      "type": "string",
-      "title": "Client Id (optional)",
-      "description": "Only needed if this computer has no accounts set up yet. From Vendor Center: Settings > Applications > a Self Authorization application. Accounts already set up in Claude Code or with setup.ts are used automatically.",
-      "required": false
-    },
-    "refresh_token": {
-      "type": "string",
-      "title": "Refresh Token (optional)",
-      "description": "Generated from the same Self Authorization application via 'Generate Token'. Kept in Claude Desktop's secure storage.",
-      "required": false,
-      "sensitive": true
-    },
-    "account_name": {
-      "type": "string",
-      "title": "Account name (optional)",
-      "description": "Short name for the account above, e.g. \"shop1\" (lowercase letters, digits, - or _). Defaults to \"default\".",
-      "required": false
+      "args": [
+        "${__dirname}/src/server.ts"
+      ]
     }
   },
   "compatibility": {
-    "platforms": ["win32", "darwin", "linux"],
+    "platforms": [
+      "win32",
+      "darwin",
+      "linux"
+    ],
     "runtimes": {
       "node": ">=24.0.0"
     }
