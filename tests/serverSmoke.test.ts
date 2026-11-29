@@ -73,6 +73,7 @@ test("all expected tools are registered", () => {
     "orders_report",
     "returns_report",
     "pending_shipments",
+    "payout_report",
   ];
   const missing = expected.filter((name) => !names.has(name));
   assert.deepEqual(missing, [], `missing tools: ${missing.join(", ")}`);

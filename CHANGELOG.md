@@ -4,6 +4,15 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in docs/DEVELOPMENT.md.
 
+## [0.3.5]
+
+### Added
+- **`payout_report`**: weekly payout statements per shop and combined
+  (`account: "all"`) - item revenue, shipping fees, fees, refunds and fees on
+  refunds, other revenue, subsidies, payout, paid or not - with totals per
+  currency split into paid, unpaid and zero-payout weeks. Built on the public
+  payout-statement API, which gives weekly totals only (no per-order lines).
+
 ## [0.3.4]
 
 ### Changed

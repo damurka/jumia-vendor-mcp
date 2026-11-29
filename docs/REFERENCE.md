@@ -41,7 +41,7 @@ How tools pick an account:
   deliberately no default, so nothing is packed, cancelled or edited on the
   wrong shop. Results start with an `Account: <name> - <shop>` line.
 - **`account: "all"`** (or `"alpha,beta"`) is accepted only by the read-only
-  report tools - `orders_report`, `returns_report`, `pending_shipments` - which
+  report tools - `orders_report`, `returns_report`, `pending_shipments`, `payout_report` - which
   return one section per account plus combined totals. If one account's login
   fails, the report still covers the others and shows that account's error.
 - A `shop_id` that belongs to a different account is rejected before anything
@@ -99,6 +99,7 @@ values Claude Code passes through as env vars).
 | `orders_report` | per account and combined: orders that reached each status in a window (default this week, Monday-start, EAT), orders placed, and what's still open now - computed server-side |
 | `returns_report` | failed deliveries and returns in a window with Jumia's reason, comment and amounts per item, grouped by reason; flags bulk status updates |
 | `pending_shipments` | orders still to pack / ready to ship / held at Jumia's warehouse, oldest first, with product names and order item ids |
+| `payout_report` | weekly payout statements per account and combined: item revenue, shipping fees, fees, refunds, subsidies, payout, paid or not; totals per currency with paid / unpaid / zero-payout weeks (public payout-statement API: weekly totals, no per-order lines) |
 
 Every write tool (create/update/deactivate/cancel/pack/etc) appends a line to
 a local JSONL audit log (`JUMIA_AUDIT_LOG`, default `./data/audit.log`)
