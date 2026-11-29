@@ -16,11 +16,18 @@
 import type { Settings } from "./config.ts";
 import {
   readCredentials as defaultReadCredentials,
+  withCredentialsLock as defaultWithCredentialsLock,
   writeCredentials as defaultWriteCredentials,
 } from "./credentials.ts";
 import { Mutex } from "./util/mutex.ts";
 
-export class AuthError extends Error {}
+export class AuthError extends Error {
+  readonly statusCode: number | undefined;
+  constructor(message: string, statusCode?: number) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
 
 interface TokenState {
   accessToken: string;
@@ -32,12 +39,15 @@ export interface TokenManagerDeps {
   readCredentials: typeof defaultReadCredentials;
   writeCredentials: typeof defaultWriteCredentials;
   fetchFn: typeof fetch;
+  /** Cross-process lock around the credentials file; only used when settings.credentialsPath is set. */
+  withLock: typeof defaultWithCredentialsLock;
 }
 
 const DEFAULT_DEPS: TokenManagerDeps = {
   readCredentials: defaultReadCredentials,
   writeCredentials: defaultWriteCredentials,
   fetchFn: fetch,
+  withLock: defaultWithCredentialsLock,
 };
 
 /**
@@ -79,29 +89,62 @@ export class TokenManager {
     });
   }
 
-  private async loadPersistedRefreshToken(): Promise<string> {
-    // The per-user credentials file (populated by `node src/setup.ts`)
-    // holds whatever the last rotation wrote - it's the authoritative
-    // current value once it exists. settings.refreshToken is only ever the
-    // seed used to populate that file in the first place (a
-    // JUMIA_REFRESH_TOKEN env var override, if set - see config.ts).
-    const stored = await this.deps.readCredentials();
-    if (stored?.refresh_token) {
-      return stored.refresh_token;
-    }
-    return this.settings.refreshToken;
+  /**
+   * Refresh tokens to try, best first:
+   *   1. the stored file's token, but ONLY if the file belongs to the same
+   *      Client Id - it holds whatever the last rotation wrote, possibly by
+   *      another process since we last looked;
+   *   2. the token this process rotated to last time;
+   *   3. settings.refreshToken - the seed from env vars / plugin config, or
+   *      the file's value at startup.
+   * A file for a different Client Id is ignored: that means someone
+   * configured a different application, and its token can't work for ours.
+   */
+  private async candidateRefreshTokens(): Promise<string[]> {
+    const stored = await this.deps.readCredentials(this.settings.credentialsPath);
+    const storedToken = stored && stored.client_id === this.settings.clientId ? stored.refresh_token : undefined;
+    const ordered = [storedToken, this.state?.refreshToken, this.settings.refreshToken];
+    return ordered.filter((t, i): t is string => !!t && ordered.indexOf(t) === i);
   }
 
   private async persistRefreshToken(refreshToken: string): Promise<void> {
     // Losing a rotated refresh token means losing the ability to
     // authenticate at all until a human generates a fresh one in Vendor
     // Center - always persist immediately.
-    await this.deps.writeCredentials(this.settings.clientId, refreshToken);
+    await this.deps.writeCredentials(this.settings.clientId, refreshToken, this.settings.credentialsPath);
   }
 
   private async refresh(): Promise<string> {
-    const refreshToken = this.state ? this.state.refreshToken : await this.loadPersistedRefreshToken();
+    // Serialise across processes too, not just within this one: two server
+    // processes spending the same refresh token at once would invalidate
+    // one of them if Jumia rotates it.
+    const credentialsPath = this.settings.credentialsPath;
+    if (credentialsPath) {
+      return this.deps.withLock(credentialsPath, () => this.refreshUnlocked());
+    }
+    return this.refreshUnlocked();
+  }
 
+  private async refreshUnlocked(): Promise<string> {
+    const candidates = await this.candidateRefreshTokens();
+    let lastError: AuthError | undefined;
+    for (const candidate of candidates) {
+      try {
+        return await this.exchange(candidate);
+      } catch (e) {
+        // 400/401 means "this refresh token is no good" - try the next
+        // candidate. Anything else (network, 5xx) is not the token's fault.
+        if (e instanceof AuthError && (e.statusCode === 400 || e.statusCode === 401)) {
+          lastError = e;
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw lastError ?? new AuthError(`No refresh token available for client ${this.settings.clientId}.`);
+  }
+
+  private async exchange(refreshToken: string): Promise<string> {
     const resp = await this.deps.fetchFn(`${this.settings.authBaseUrl}/token`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -114,12 +157,14 @@ export class TokenManager {
 
     if (!resp.ok) {
       const body = await safeJson(resp);
+      const account = this.settings.accountName ? ` (account "${this.settings.accountName}")` : "";
       throw new AuthError(
-        `Token refresh failed with HTTP ${resp.status}: ${body.error ?? "?"} - ` +
+        `Token refresh failed${account} with HTTP ${resp.status}: ${body.error ?? "?"} - ` +
           `${body.error_description ?? (await safeText(resp))}. ` +
           "See the troubleshooting table in Step-by-Step Authentication: a 400 invalid_grant usually means " +
           "the refresh token was already used/rotated elsewhere or has expired and a new one must be " +
           "generated in Vendor Center.",
+        resp.status,
       );
     }
 

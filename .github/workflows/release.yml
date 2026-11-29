@@ -1,0 +1,94 @@
+# Publishes a release when a `jumia-vendor-mcp--v<version>` tag is pushed
+# (create it with `claude plugin tag --push`):
+#   1. runs the full CI checks against the tagged commit;
+#   2. checks the tag matches plugin.json's version and creates the GitHub
+#      Release, using that version's CHANGELOG.md section as the notes;
+#   3. commits to the default branch a marketplace.json that points at the
+#      tag + commit, so new installs and `claude plugin update` get exactly
+#      this release.
+# Re-running it for the same tag is safe: an existing release is left alone
+# and an already-pinned marketplace isn't committed again.
+name: Release
+
+on:
+  push:
+    tags:
+      - "jumia-vendor-mcp--v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  github-release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check tag matches version; extract release notes
+        run: node scripts/release-check.ts --tag "$GITHUB_REF_NAME" --notes "$RUNNER_TEMP/notes.md"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists - leaving it unchanged."
+            exit 0
+          fi
+          version="${GITHUB_REF_NAME##*--v}"
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "jumia-vendor-mcp v$version" \
+            --notes-file "$RUNNER_TEMP/notes.md" \
+            $prerelease
+
+  pin-marketplace:
+    needs: github-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Point marketplace.json at this release
+        run: |
+          # Resolve the tag to its commit (claude plugin tag makes annotated tags).
+          git fetch --no-tags origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          sha="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+          node scripts/pin-marketplace.ts "$GITHUB_REF_NAME" "$sha" "$GITHUB_REPOSITORY"
+
+      - name: Commit to the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if git diff --quiet -- .claude-plugin/marketplace.json; then
+            echo "marketplace.json already points at $GITHUB_REF_NAME."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .claude-plugin/marketplace.json
+          git commit -m "Point marketplace at $GITHUB_REF_NAME"
+          git push origin "HEAD:$DEFAULT_BRANCH"

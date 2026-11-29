@@ -17,15 +17,26 @@ import * as path from "node:path";
 export class AuditLog {
   private readonly filePath: string;
   private readonly ready: Promise<void>;
+  /** Account every entry from this instance belongs to; all accounts share one file. */
+  private readonly account: string | undefined;
 
-  constructor(filePath: string) {
+  constructor(filePath: string, account?: string) {
     this.filePath = filePath;
+    this.account = account;
     this.ready = fs.mkdir(path.dirname(filePath), { recursive: true }).then(() => undefined);
   }
 
   async record(action: string, request: unknown, result: unknown, ok: boolean, error?: string): Promise<void> {
     await this.ready;
-    const entry = { ts: Date.now() / 1000, action, ok, request, result, error: error ?? null };
+    const entry = {
+      ts: Date.now() / 1000,
+      ...(this.account ? { account: this.account } : {}),
+      action,
+      ok,
+      request,
+      result,
+      error: error ?? null,
+    };
     let line: string;
     try {
       line = JSON.stringify(entry);
@@ -36,6 +47,7 @@ export class AuditLog {
       // crash the write path it's supposed to be protecting.
       line = JSON.stringify({
         ts: entry.ts,
+        ...(this.account ? { account: this.account } : {}),
         action,
         ok,
         request: safeStringify(request),

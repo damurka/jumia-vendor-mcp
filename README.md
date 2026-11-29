@@ -20,10 +20,12 @@ before you rely on those.
   - [As a Claude Code plugin](#as-a-claude-code-plugin)
   - [As a standalone MCP server](#as-a-standalone-mcp-server)
 - [Getting Vendor Center credentials](#getting-vendor-center-credentials)
+- [Multiple accounts](#multiple-accounts)
 - [Non-secret configuration](#non-secret-configuration)
 - [Verifying it works](#verifying-it-works)
 - [Tools](#tools)
 - [Limitations](#limitations-read-before-trusting-the-automation)
+- [Releasing](#releasing)
 - [Repo layout](#repo-layout)
 
 ## Quick start (Claude Code plugin)
@@ -183,6 +185,57 @@ Vendor Center's UI, by design of their platform. Every person who uses this
 server does this once, in their own account, exactly like `firebase login`
 needs a real browser session once.
 
+## Multiple accounts
+
+One server can work with several Vendor Center accounts at once (e.g. two
+separate shops, each with its own login). Each account has a short name and
+its own credentials file, so their tokens never overwrite each other:
+
+```bash
+node src/setup.ts --account alpha --label "Alpha Gadgets"
+node src/setup.ts --account beta  --label "Beta Accessories"
+node src/setup.ts --list          # names, sources and files - never secrets
+```
+
+Each account needs its own Self Authorization application's Client Id and a
+freshly generated Refresh Token (see above). Names are lowercase letters,
+digits, `-` or `_`; `all` is reserved. Newly added accounts show up on the
+running server's next tool call - no restart needed.
+
+Where accounts come from (`src/config.ts`):
+
+| Source | Account name | File the rotated token lives in |
+|---|---|---|
+| `~/.config/jumia-vendor-mcp/accounts/<name>.json` (from `setup.ts --account`) | `<name>` | that file |
+| `~/.config/jumia-vendor-mcp/credentials.json` (0.2.0 / plain `setup.ts`) | `default` | that file |
+| `/plugin configure` fields, or `JUMIA_CLIENT_ID` + `JUMIA_REFRESH_TOKEN` | `JUMIA_ACCOUNT_NAME` (plugin field "Account name"), else `default` | that account's file |
+
+How tools pick an account:
+
+- **One account configured:** nothing changes - `account` can be omitted.
+- **Several accounts:** every tool needs `account: "<name>"`. There is
+  deliberately no default, so nothing is packed, cancelled or edited on the
+  wrong shop. Results start with an `Account: <name> - <shop>` line.
+- **`account: "all"`** (or `"alpha,beta"`) is accepted only by the read-only
+  report tools - `orders_report`, `returns_report`, `pending_shipments` - which
+  return one section per account plus combined totals. If one account's login
+  fails, the report still covers the others and shows that account's error.
+- A `shop_id` that belongs to a different account is rejected before anything
+  is sent.
+- Every audit-log entry records its account.
+
+Moving from a single 0.2.0 install: nothing to do - `credentials.json` keeps
+working as `default`. To name it, move it to `accounts/<name>.json`. Then add
+the other accounts with `setup.ts --account`.
+
+Credentials configured through `/plugin configure` (or env vars) are matched by
+Client Id: if the stored file for that account belongs to the same Client Id,
+its (newer, rotated) token is used; if it belongs to a different one, the newly
+configured credentials win and replace it. (0.2.0 always preferred the stored
+file, which silently ignored newly entered credentials.) Token refreshes take a
+lock on the account's file, so several server processes - e.g. several Claude
+Code sessions - can share one account without spending the same token twice.
+
 ## Non-secret configuration
 
 These are plain environment variables, not stored anywhere - set them if you
@@ -196,10 +249,12 @@ values Claude Code passes through as env vars).
 | `JUMIA_AUTH_BASE_URL` | `https://vendor-api.jumia.com` | OAuth token endpoint base |
 | `JUMIA_API_BASE_URL` | `https://vendor-api.jumia.com` | Vendor Center API base |
 | `JUMIA_SHOP_ID` | *(none)* | default `shopId` for tools that need one and aren't given one explicitly |
-| `JUMIA_AUDIT_LOG` | `./data/audit.log` | path to the JSONL audit log of write actions |
-| `JUMIA_RATE_LIMIT_RPM` | `200` | requests/minute cap, per Jumia's docs |
-| `JUMIA_RATE_LIMIT_RPS` | `4` | requests/second cap, per Jumia's docs |
-| `JUMIA_CLIENT_ID` / `JUMIA_REFRESH_TOKEN` | *(from stored credentials)* | override the stored Client Id/Refresh Token - useful for CI/automation, the same role `FIREBASE_TOKEN` plays for Firebase CLI |
+| `JUMIA_AUDIT_LOG` | `./data/audit.log` | path to the JSONL audit log of write actions (one file for all accounts; entries are tagged with `account`) |
+| `JUMIA_RATE_LIMIT_RPM` | `200` | requests/minute cap per account, per Jumia's docs |
+| `JUMIA_RATE_LIMIT_RPS` | `4` | requests/second cap per account, per Jumia's docs |
+| `JUMIA_CONFIG_DIR` | `~/.config/jumia-vendor-mcp` | where `credentials.json` and `accounts/` live |
+| `JUMIA_CLIENT_ID` / `JUMIA_REFRESH_TOKEN` | *(from stored credentials)* | credentials for one account (see [Multiple accounts](#multiple-accounts) for how they combine with stored files) - useful for CI/automation, the same role `FIREBASE_TOKEN` plays for Firebase CLI |
+| `JUMIA_ACCOUNT_NAME` | `default` | which account `JUMIA_CLIENT_ID` / `JUMIA_REFRESH_TOKEN` belong to |
 
 ## Verifying it works
 
@@ -239,6 +294,10 @@ than self-healing.
 | `list_orders`, `get_order_items`, `cancel_order_items` | 7. manage orders |
 | `print_shipping_labels`, `pack_orders`(`_v2`), `mark_ready_to_ship`, `get_shipment_providers` | 8. print labels / fulfillment |
 | `list_shops`, `list_brands`, `list_categories`, `get_attribute_set`, `list_products`, `get_stock`, `get_feed_status`, `create_consignment`, `update_consignment`, `get_consignment_stock`, `get_payout_statements` | reference data, warehouse inbound stock, payouts, and polling async feed results |
+| `list_accounts` | configured accounts, their shops, and whether each login works ([Multiple accounts](#multiple-accounts)) |
+| `orders_report` | per account and combined: orders that reached each status in a window (default this week, Monday-start, EAT), orders placed, and what's still open now - computed server-side |
+| `returns_report` | failed deliveries and returns in a window with Jumia's reason, comment and amounts per item, grouped by reason; flags bulk status updates |
+| `pending_shipments` | orders still to pack / ready to ship / held at Jumia's warehouse, oldest first, with product names and order item ids |
 
 Every write tool (create/update/deactivate/cancel/pack/etc) appends a line to
 a local JSONL audit log (`JUMIA_AUDIT_LOG`, default `./data/audit.log`)
@@ -317,6 +376,16 @@ not yet on the list.
 
 Confirmed against a live account:
 
+- `GET /orders` with only `createdAfter` silently stops about **91 days**
+  later, while still reporting `isLastPage: true` - a 90-day lookback lost the
+  newest five days of orders. The report tools (`src/reports.ts`) therefore
+  always request explicit 30-day `createdAfter`/`createdBefore` slices and
+  de-duplicate; do the same if you page `list_orders` over long ranges.
+- Orders have no delivered/returned/failed date. `updatedAt` (last status
+  change) is the closest thing, and Jumia sometimes bulk-updates old orders
+  (e.g. 29 returns all stamped within one minute), so `returns_report` lists
+  such batches under `batchUpdates`.
+
 - `product.name` on `GET /catalog/products` is a plain string, not the
   documented `{"value": ...}` object - `src/heuristics.ts` matches the live
   shape.
@@ -350,9 +419,11 @@ Confirmed against a live account:
 ### Operational notes
 
 **Rate limits are enforced per Mastershop** (200 requests/minute, capped at
-4/second) - `src/http.ts`'s rate limiter paces every call against that, but
-if you run multiple instances of this server against the same Mastershop
-simultaneously, they don't share state and can collectively blow past it.
+4/second) - `src/http.ts`'s rate limiter paces every call against that, one
+limiter per configured account. If you run multiple instances of this server
+against the same Mastershop simultaneously, they don't share limiter state
+and can collectively blow past it (token refreshes, by contrast, are locked
+across processes - see [Multiple accounts](#multiple-accounts)).
 
 **Not covered at all**, because the published API doesn't expose it: returns
 and refunds, reviews/ratings, competitor/buybox price monitoring, tax and
@@ -361,16 +432,55 @@ duties compliance, and content-score/SEO optimization of listings (there's a
 following manually when writing product copy, but nothing in the API scores
 or validates it for you).
 
+## Releasing
+
+Claude Code decides that users have an update only when
+`.claude-plugin/plugin.json`'s `version` changes, installs each version into
+its own cache directory, and installs npm dependencies there automatically -
+but only because `package.json` pins **exact** versions and
+`package-lock.json` is committed. `npm run release:check` (run in CI) enforces
+all of that.
+
+To release version X.Y.Z:
+
+1. On a branch: set `version` to X.Y.Z in `.claude-plugin/plugin.json` and
+   `package.json`, run `npm install` (updates the lockfile), and add a
+   `## [X.Y.Z]` section to `CHANGELOG.md`. Keep `version` out of
+   `marketplace.json`. Merge once CI is green.
+2. On an up-to-date, clean `main`:
+   ```bash
+   claude plugin tag --push      # creates and pushes jumia-vendor-mcp--vX.Y.Z
+   ```
+3. `.github/workflows/release.yml` then runs CI on the tag, creates the GitHub
+   Release with the changelog section as notes (versions like `1.0.0-rc.1`
+   become pre-releases), and commits to `main` a `marketplace.json` whose
+   plugin `source` is `{"source": "github", "ref": "<tag>", "sha": "<commit>"}`
+   - so new installs and `claude plugin update` get exactly the release, not
+   unreleased work on `main`.
+
+Users with auto-update on for this marketplace get the release automatically;
+others run `claude plugin update jumia-vendor-mcp@jumia-vendor-mcp`. To stay
+on one release, add the marketplace as
+`damurka/jumia-vendor-mcp#jumia-vendor-mcp--vX.Y.Z`.
+
+If `main` is branch-protected against pushes from GitHub Actions, the last
+step fails after the release is created; apply it by hand with
+`node scripts/pin-marketplace.ts <tag> <commit sha> damurka/jumia-vendor-mcp`
+and merge that change.
+
 ## Repo layout
 
 ```
 src/
   util/mutex.ts      - promise-chaining async mutex (no built-in JS equivalent of asyncio.Lock)
-  credentials.ts     - per-user credential file (Firebase-CLI style), outside the project
-  setup.ts           - `node src/setup.ts`, the one-time interactive login (CLI path; `/plugin
-                       configure jumia-vendor-mcp` is the other, via plugin.json's userConfig)
-  config.ts          - env/config loading
+  credentials.ts     - per-user credential files, one per account (Firebase-CLI style), outside the
+                       project, plus the cross-process lock used during token refresh
+  setup.ts           - `node src/setup.ts [--account <name>]`, the one-time interactive login (CLI
+                       path; `/plugin configure jumia-vendor-mcp` is the other, via userConfig)
+  config.ts          - env/config loading and account discovery
+  accounts.ts        - per-account contexts and the rules for which account a tool call uses
   auth.ts            - OAuth2 refresh-token handling, with rotation persisted via credentials.ts
+  reports.ts         - server-side order / returns / pending-shipment summaries (pure, unit-tested)
   http.ts            - rate limiting, retry/backoff, per-service error-shape normalization
   stringSimilarity.ts - a from-scratch, verified-against-Python port of difflib's ratio()
   client.ts          - one method per documented endpoint
@@ -382,7 +492,9 @@ tests/
   heuristics.test.ts    - heuristics, no network
   client.test.ts        - client.ts against a fake HTTP layer (checks paths/payloads)
   configAndAuth.test.ts - credential file precedence + rotation persistence, no real file/network
-  serverSmoke.test.ts   - server imports cleanly, every tool registers
+  accounts.test.ts      - account files/discovery, per-account rotation, lock, account selection
+  reports.test.ts       - report windows, summaries, return reasons, order-range slicing
+  serverSmoke.test.ts   - server imports cleanly, every tool registers and takes `account`
 ```
 
 Run with `node` directly (Node >= 24's native TypeScript type-stripping) -

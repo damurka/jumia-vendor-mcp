@@ -1,0 +1,51 @@
+# Runs on every pull request and push to main: tests, types, plugin
+# manifests, and the release consistency check, so main is always releasable.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so a validator change can't break CI unannounced; bump deliberately.
+  CLAUDE_CODE_VERSION: "2.1.332"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Release consistency (versions, exact deps, changelog)
+        run: npm run release:check
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+      - name: Install Claude Code CLI (for plugin validation)
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+      - name: Validate plugin and marketplace manifests (strict)
+        run: |
+          claude plugin validate --strict .
+          claude plugin validate --strict .claude-plugin/marketplace.json

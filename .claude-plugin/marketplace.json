@@ -1,5 +1,6 @@
 {
   "name": "jumia-vendor-mcp",
+  "description": "Claude Code plugin for managing Jumia Vendor Center shops: catalog, orders, fulfilment and cross-account reports.",
   "owner": {
     "name": "damurka"
   },
