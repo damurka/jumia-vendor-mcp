@@ -2,7 +2,8 @@
 # (create it with `claude plugin tag --push`):
 #   1. runs the full CI checks against the tagged commit;
 #   2. checks the tag matches plugin.json's version and creates the GitHub
-#      Release, using that version's CHANGELOG.md section as the notes;
+#      Release, using that version's CHANGELOG.md section as the notes, and
+#      attaches the Claude Desktop extension (jumia-vendor-mcp-<version>.mcpb);
 #   3. commits to the default branch a marketplace.json that points at the
 #      tag + commit, so new installs and `claude plugin update` get exactly
 #      this release.
@@ -57,6 +58,16 @@ jobs:
             --title "jumia-vendor-mcp v$version" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             $prerelease
+
+      # The Claude Desktop extension for this exact commit, attached to the
+      # release so Claude Desktop users can download and install it directly.
+      - name: Build Claude Desktop extension (.mcpb)
+        run: npm run build:mcpb
+
+      - name: Attach the extension to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/*.mcpb --clobber
 
   pin-marketplace:
     needs: github-release

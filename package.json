@@ -1,6 +1,6 @@
 {
   "name": "jumia-vendor-mcp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "license": "MIT",
   "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs",
   "type": "module",
@@ -12,7 +12,8 @@
     "setup": "node src/setup.ts",
     "test": "node --test \"tests/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "release:check": "node scripts/release-check.ts"
+    "release:check": "node scripts/release-check.ts",
+    "build:mcpb": "node scripts/build-mcpb.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.0.0",
