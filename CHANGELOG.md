@@ -4,6 +4,19 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in README.md.
 
+## [0.3.2]
+
+### Added
+- **Claude Desktop extension.** Every GitHub Release now includes
+  `jumia-vendor-mcp-<version>.mcpb`: download it and install it in Claude
+  Desktop (Settings > Extensions) - no clone, `npm install` or config editing.
+  It uses the accounts already set up on the computer
+  (`~/.config/jumia-vendor-mcp/`), or one account entered in its optional
+  fields. `npm run build:mcpb` builds it locally; CI builds it on every change.
+
+### Changed
+- The release check also requires `mcpb/manifest.json`'s version to match.
+
 ## [0.3.1]
 
 ### Added

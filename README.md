@@ -18,6 +18,7 @@ before you rely on those.
 - [Prerequisite](#prerequisite)
 - [Install from GitHub (recommended)](#install-from-github-recommended)
 - [Install from a local clone (development)](#install-from-a-local-clone-development)
+- [Claude Desktop app](#claude-desktop-app)
 - [Other MCP clients](#other-mcp-clients)
 - [Getting Vendor Center credentials](#getting-vendor-center-credentials)
 - [Multiple accounts](#multiple-accounts)
@@ -43,6 +44,7 @@ enter your Client Id and Refresh Token (see
 Ask "which shop is this" to check it's connected.
 
 Working on the code instead? See [Install from a local clone](#install-from-a-local-clone-development).
+Using the Claude Desktop app? See [Claude Desktop app](#claude-desktop-app).
 Using another MCP client? See [Other MCP clients](#other-mcp-clients).
 
 ## Prerequisite
@@ -192,10 +194,48 @@ and the server.
 `/plugin configure jumia-vendor-mcp` also works when the clone is installed
 as a local marketplace.
 
+## Claude Desktop app
+
+The Claude Desktop chat app doesn't run Claude Code plugins; it installs
+local MCP servers as **Desktop Extensions**. Every release ships one.
+
+### Install
+
+1. Download `jumia-vendor-mcp-<version>.mcpb` from the
+   [latest release](https://github.com/damurka/jumia-vendor-mcp/releases/latest).
+2. Claude Desktop → **Settings → Extensions → Install Extension...** and pick
+   the file. Desktop warns that the extension is unsigned - expected for a
+   self-published extension.
+3. Needs [Node.js >= 24](https://nodejs.org/) installed: the extension runs the
+   server's TypeScript directly with your Node.
+
+If you added this server to `claude_desktop_config.json` by hand earlier,
+remove that `jumia-vendor-center` entry so it doesn't run twice.
+
+### Configure
+
+- **Accounts already set up on this computer** - in Claude Code
+  (`/jumia-accounts`) or with `setup.ts` - are used automatically: they live
+  in `~/.config/jumia-vendor-mcp/`, which the extension reads. Leave the
+  extension's fields empty.
+- **Nothing set up yet** - either fill in the extension's optional
+  **Client Id**, **Refresh Token** and **Account name** fields (one account;
+  the token is kept in Claude Desktop's secure storage), or add accounts from
+  a terminal: `node src/setup.ts --account <name>` in a clone.
+
+All tools and reports work, including `account: "all"`. The
+`/jumia-accounts` panel is a Claude Code feature and isn't available in
+Claude Desktop.
+
+### Update
+
+Self-published extensions don't update themselves: install the new
+release's `.mcpb` the same way. Your accounts are not affected.
+
 ## Other MCP clients
 
-For Claude Desktop, Cursor, Windsurf, Cline, Zed, or any other MCP client that
-isn't plugin-aware, use a local clone:
+For Cursor, Windsurf, Cline, Zed, or any other MCP client that isn't
+plugin-aware, use a local clone:
 
 ```bash
 git clone https://github.com/damurka/jumia-vendor-mcp.git
@@ -510,7 +550,8 @@ To release version X.Y.Z:
    ```
 3. `.github/workflows/release.yml` then runs CI on the tag, creates the GitHub
    Release with the changelog section as notes (versions like `1.0.0-rc.1`
-   become pre-releases), and commits to `main` a `marketplace.json` whose
+   become pre-releases) with the Claude Desktop extension attached, and
+   commits to `main` a `marketplace.json` whose
    plugin `source` is
    `{"source": "url", "url": "https://github.com/damurka/jumia-vendor-mcp.git", "ref": "<tag>", "sha": "<commit>"}`
    - so new installs and `claude plugin update` get exactly the release, not
@@ -565,6 +606,9 @@ types/
   index.d.ts         - the panel's state contract (holds no secrets)
 scripts/
   release-check.ts, pin-marketplace.ts - used by CI and the release workflow
+  build-mcpb.ts      - builds the Claude Desktop extension (npm run build:mcpb)
+mcpb/
+  manifest.json      - the Claude Desktop extension's manifest (version kept equal to plugin.json)
 ```
 
 Run with `node` directly (Node >= 24's native TypeScript type-stripping) -

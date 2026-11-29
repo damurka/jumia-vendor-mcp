@@ -54,3 +54,15 @@ jobs:
         run: |
           claude plugin validate .
           claude plugin validate --strict .claude-plugin/marketplace.json
+
+      # Builds (and so validates) the Claude Desktop extension on every change,
+      # so a release can't be the first time it's packed.
+      - name: Build Claude Desktop extension (.mcpb)
+        run: npm run build:mcpb
+
+      - name: Upload the extension as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: claude-desktop-extension
+          path: dist/*.mcpb
+          if-no-files-found: error
