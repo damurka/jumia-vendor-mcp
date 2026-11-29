@@ -4,6 +4,18 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in README.md.
 
+## [0.3.3]
+
+### Added
+- **`/jumia-desktop`** in Claude Code: sets up the Claude Desktop side from a
+  Claude Code install. It downloads the Claude Desktop extension matching the
+  installed plugin version into Downloads, opens the folder, and says the one
+  step left (Claude Desktop > Settings > Extensions > Install Extension). It
+  skips the download when Claude Desktop already has that version
+  (`/jumia-desktop force` downloads anyway) and warns about an old hand-added
+  `jumia-vendor-center` entry in `claude_desktop_config.json`. It never changes
+  Claude Desktop's own files.
+
 ## [0.3.2]
 
 ### Added

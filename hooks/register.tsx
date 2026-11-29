@@ -110,7 +110,29 @@ export const register: Register = on => {
       name: 'jumia-accounts',
       description: 'Add, edit or remove Jumia Vendor Center accounts in a panel',
     })
+    await $.command.register({
+      name: 'jumia-desktop',
+      description: 'Get the Claude Desktop extension matching this plugin (downloads it and opens the folder)',
+    })
     return next(e)
+  })
+
+  // Downloads the matching .mcpb and says the one step left in Claude Desktop.
+  // No model turn: the result is shown to the person only.
+  on('command.run', { command: 'jumia-desktop' }, async ($, e) => {
+    const args = /\bforce\b/.test(e.args) ? ['--force'] : []
+    try {
+      const run = await $.process.run(['node', `${$.plugin.root}/src/desktop-extension-cli.ts`, ...args], { timeoutMs: 180_000 })
+      const text = run.stdout.trim() || run.stderr.trim().slice(0, 500) || `Exited with code ${run.exitCode}.`
+      return { text, isTextDisplayOnly: true }
+    } catch (err) {
+      return {
+        text:
+          `Could not run node: ${(err as Error).message}\n` +
+          'Download the .mcpb yourself from https://github.com/damurka/jumia-vendor-mcp/releases/latest',
+        isTextDisplayOnly: true,
+      }
+    }
   })
 
   on('command.run', { command: 'jumia-accounts' }, async $ => {

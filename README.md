@@ -201,6 +201,13 @@ local MCP servers as **Desktop Extensions**. Every release ships one.
 
 ### Install
 
+**If you use Claude Code too**, run `/jumia-desktop` there: it downloads the
+extension matching your plugin version into Downloads, opens the folder, and
+tells you the one step left (step 2 below). It also tells you when Claude
+Desktop already has that version, or still has an old hand-added entry.
+
+Otherwise:
+
 1. Download `jumia-vendor-mcp-<version>.mcpb` from the
    [latest release](https://github.com/damurka/jumia-vendor-mcp/releases/latest).
 2. Claude Desktop → **Settings → Extensions → Install Extension...** and pick
@@ -230,7 +237,8 @@ Claude Desktop.
 ### Update
 
 Self-published extensions don't update themselves: install the new
-release's `.mcpb` the same way. Your accounts are not affected.
+release's `.mcpb` the same way - after the Claude Code plugin updates, running
+`/jumia-desktop` fetches the matching one. Your accounts are not affected.
 
 ## Other MCP clients
 
@@ -582,6 +590,7 @@ src/
   accounts.ts        - per-account contexts and the rules for which account a tool call uses
   accountAdmin.ts    - add / edit / rename / delete / test accounts (used by the panel)
   accounts-cli.ts    - JSON-over-stdin front for accountAdmin.ts that the panel runs
+  desktopExtension.ts, desktop-extension-cli.ts - /jumia-desktop: fetch the matching Claude Desktop extension
   auth.ts            - OAuth2 refresh-token handling, with rotation persisted via credentials.ts
   reports.ts         - server-side order / returns / pending-shipment summaries (pure, unit-tested)
   http.ts            - rate limiting, retry/backoff, per-service error-shape normalization
@@ -600,8 +609,10 @@ tests/
   serverSmoke.test.ts   - server imports cleanly, every tool registers and takes `account`
   accountAdmin.test.ts  - account add/edit/rename/delete and the panel's CLI; no token ever echoed
   release.test.ts       - release consistency check and marketplace pinning
+  desktopExtension.test.ts - /jumia-desktop: detection, download, messages (fake fetch, temp dirs)
 hooks/
-  hooks.json, register.tsx - the /jumia-accounts panel (Claude Code plugin hooks API, early access)
+  hooks.json, register.tsx - the /jumia-accounts panel and /jumia-desktop command (Claude Code
+                       plugin hooks API, early access)
 types/
   index.d.ts         - the panel's state contract (holds no secrets)
 scripts/
