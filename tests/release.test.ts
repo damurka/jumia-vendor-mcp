@@ -41,8 +41,8 @@ test("pin-marketplace points the plugin entry at the tag and commit", () => {
   execFileSync(process.execPath, [path.join(dir, "scripts/pin-marketplace.ts"), "jumia-vendor-mcp--v9.9.9", sha, "damurka/jumia-vendor-mcp"]);
   const marketplace = JSON.parse(readFileSync(path.join(dir, ".claude-plugin/marketplace.json"), "utf8"));
   assert.deepEqual(marketplace.plugins[0].source, {
-    source: "github",
-    repo: "damurka/jumia-vendor-mcp",
+    source: "url",
+    url: "https://github.com/damurka/jumia-vendor-mcp.git",
     ref: "jumia-vendor-mcp--v9.9.9",
     sha,
   });

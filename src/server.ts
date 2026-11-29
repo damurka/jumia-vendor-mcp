@@ -1177,8 +1177,8 @@ registerTool(
     description:
       "List every configured Jumia Vendor Center account: its name (what you pass as `account` to every " +
       "other tool), where its credentials are stored, and - with check=true, the default - whether its " +
-      "login works and which shops it can see. Add an account by running `node src/setup.ts --account " +
-      "<name>` in a terminal (never paste refresh tokens into chat).",
+      "login works and which shops it can see. To add or edit an account, the person runs /jumia-accounts " +
+      "(a panel) or `node src/setup.ts --account <name>` in a terminal - never paste refresh tokens into chat.",
     inputSchema: z.object({ check: z.boolean().default(true) }),
   },
   async ({ check }) => {
