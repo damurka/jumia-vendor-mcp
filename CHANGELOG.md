@@ -8,7 +8,7 @@ notes. See "Releasing" in README.md.
 
 ### Added
 - **Accounts panel** - `/jumia-accounts` opens a panel listing every account
-  (1. ac, 2. cetak, ...). Select one to edit its name, shop label, Client Id or
+  (1. alpha, 2. beta, ...). Select one to edit its name, shop label, Client Id or
   refresh token, test its login, or delete it; "+ Add account" adds one. What
   you type there is handled by the plugin itself and never sent to Claude; the
   token is saved only to that account's file and never shown again.
