@@ -30,20 +30,41 @@ All read-only, and each tool's description starts with **EXPERIMENTAL, UNOFFICIA
   refunds endpoint. Refunds per week are in the public `payout_report`.
 - Response shapes are unknown; the tools return the API's JSON as is.
 
-## Trying it
+## Installing it (local only)
 
-Load the branch for one session, without installing it:
+The experimental build is **never published** - no tags, no GitHub releases,
+no release channel. Install it from a local copy of this branch. It has its own
+identity, so it sits next to the stable plugin without colliding:
+
+| | Stable | Experimental (local) |
+|---|---|---|
+| Plugin / marketplace | `jumia-vendor-mcp` | `jumia-vendor-mcp-experimental` |
+| Claude Code commands | `/jumia-accounts`, `/jumia-desktop` | `/jumia-x-accounts`, `/jumia-x-desktop` |
+| Claude Desktop extension | Jumia Vendor Center | Jumia Vendor Center (Experimental), built locally |
+
+Use a separate folder for it (a git worktree), so switching branches in your
+working copy never changes what is installed:
 
 ```bash
-git clone -b experimental https://github.com/damurka/jumia-vendor-mcp.git jumia-vendor-mcp-experimental
-cd jumia-vendor-mcp-experimental && npm install
-claude --plugin-dir "$(pwd)"
+git clone https://github.com/damurka/jumia-vendor-mcp.git
+cd jumia-vendor-mcp
+git worktree add ../jumia-vendor-mcp-experimental experimental
+cd ../jumia-vendor-mcp-experimental && npm install
+claude plugin marketplace add "$(pwd)"
+claude plugin install jumia-vendor-mcp-experimental@jumia-vendor-mcp-experimental
 ```
 
-Disable the released plugin for that session first
-(`claude plugin disable jumia-vendor-mcp@jumia-vendor-mcp`), since both
-register a `jumia-vendor-center` server. Your accounts are shared; the
-experimental tools only read.
+Then `/reload-plugins`. Both plugins use the same shops
+(`~/.config/jumia-vendor-mcp/`). With both enabled Claude sees every tool
+twice - switch with `claude plugin disable` / `enable`
+(`jumia-vendor-mcp@jumia-vendor-mcp` or
+`jumia-vendor-mcp-experimental@jumia-vendor-mcp-experimental`).
+
+To update it: `git pull` in that folder, then `/reload-plugins` - a local
+marketplace is read from the folder itself.
+
+For Claude Desktop, `/jumia-x-desktop` builds the experimental extension from
+that folder (`npm run build:mcpb`) and opens it, ready to install.
 
 ## Safeguards
 
@@ -51,6 +72,9 @@ experimental tools only read.
   than the 0.3.5 release it is built on.
 - `npm run release:check -- --tag ...` refuses experimental versions, so the
   release workflow fails if this branch is ever tagged.
-- This branch's `marketplace.json` installs the branch itself (`"./"`), not a
-  release.
-- Keep it current with `git merge main`; never merge it the other way.
+- Its own plugin, marketplace, command and extension names
+  (`node scripts/experimental-identity.ts`), so it never replaces or collides
+  with the stable install.
+- Keep it current with `git merge main`, then run
+  `node scripts/experimental-identity.ts` and commit; never merge it the other
+  way. `node scripts/experimental-identity.ts --check` verifies it.

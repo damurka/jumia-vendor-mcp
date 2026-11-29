@@ -30,7 +30,7 @@ test("the repo as committed passes the release check", () => {
 test("a tag that doesn't match plugin.json's version fails the release check", () => {
   const r = spawnSync(process.execPath, [path.join(ROOT, "scripts/release-check.ts"), "--tag", "v0.0.1"], { encoding: "utf8" });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /expected jumia-vendor-mcp--v/);
+  assert.match(r.stderr, /expected jumia-vendor-mcp(-experimental)?--v/);
 });
 
 test("pin-marketplace points the plugin entry at the tag and commit", () => {

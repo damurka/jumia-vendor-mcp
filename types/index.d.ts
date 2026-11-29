@@ -24,7 +24,7 @@ export type Message = { text: string; isError: boolean } | null;
 
 declare module 'claude-code' {
   interface PluginState {
-    'jumia-vendor-mcp': {
+    'jumia-vendor-mcp-experimental': {
       view: Shaped<View>;
       accounts: Shaped<AccountRow[]>;
       form: Shaped<Form>;

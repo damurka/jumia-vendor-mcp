@@ -1,14 +1,14 @@
 {
-  "name": "jumia-vendor-mcp",
-  "description": "Claude Code plugin for managing Jumia Vendor Center shops: catalog, orders, fulfilment and cross-account reports.",
+  "name": "jumia-vendor-mcp-experimental",
+  "description": "EXPERIMENTAL, local only - not a release. Adds unofficial internal Vendor Center API tools.",
   "owner": {
     "name": "damurka"
   },
   "plugins": [
     {
-      "name": "jumia-vendor-mcp",
+      "name": "jumia-vendor-mcp-experimental",
       "source": "./",
-      "description": "EXPERIMENTAL BRANCH - adds unofficial internal Vendor Center APIs. Not a release."
+      "description": "EXPERIMENTAL, local only - adds unofficial internal Vendor Center API tools."
     }
   ]
 }

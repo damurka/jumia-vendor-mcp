@@ -16,12 +16,12 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { AccountRow, Form, Message, View } from '../types'
 
-const PANE = 'jumia-accounts'
+const PANE = 'jumia-x-accounts'
 
-const view = atom({ plugin: 'jumia-vendor-mcp', key: 'view' } as const, { mode: 'list' } as View, { shape: 'view-1' })
-const accounts = atom({ plugin: 'jumia-vendor-mcp', key: 'accounts' } as const, [] as AccountRow[], { shape: 'accounts-1' })
-const form = atom({ plugin: 'jumia-vendor-mcp', key: 'form' } as const, { name: '', label: '', clientId: '' } as Form, { shape: 'form-1' })
-const message = atom({ plugin: 'jumia-vendor-mcp', key: 'message' } as const, null as Message, { shape: 'message-1' })
+const view = atom({ plugin: 'jumia-vendor-mcp-experimental', key: 'view' } as const, { mode: 'list' } as View, { shape: 'view-1' })
+const accounts = atom({ plugin: 'jumia-vendor-mcp-experimental', key: 'accounts' } as const, [] as AccountRow[], { shape: 'accounts-1' })
+const form = atom({ plugin: 'jumia-vendor-mcp-experimental', key: 'form' } as const, { name: '', label: '', clientId: '' } as Form, { shape: 'form-1' })
+const message = atom({ plugin: 'jumia-vendor-mcp-experimental', key: 'message' } as const, null as Message, { shape: 'message-1' })
 
 // The refresh token being typed. Deliberately not in $.state.
 let pendingToken = ''
@@ -107,11 +107,11 @@ function describe(a: AccountRow): string {
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'jumia-accounts',
+      name: 'jumia-x-accounts',
       description: 'Add, edit or remove Jumia Vendor Center accounts in a panel',
     })
     await $.command.register({
-      name: 'jumia-desktop',
+      name: 'jumia-x-desktop',
       description: 'Get the Claude Desktop extension matching this plugin (downloads it and opens the folder)',
     })
     return next(e)
@@ -119,7 +119,7 @@ export const register: Register = on => {
 
   // Downloads the matching .mcpb and says the one step left in Claude Desktop.
   // No model turn: the result is shown to the person only.
-  on('command.run', { command: 'jumia-desktop' }, async ($, e) => {
+  on('command.run', { command: 'jumia-x-desktop' }, async ($, e) => {
     const args = /\bforce\b/.test(e.args) ? ['--force'] : []
     try {
       const run = await $.process.run(['node', `${$.plugin.root}/src/desktop-extension-cli.ts`, ...args], { timeoutMs: 180_000 })
@@ -135,11 +135,11 @@ export const register: Register = on => {
     }
   })
 
-  on('command.run', { command: 'jumia-accounts' }, async $ => {
+  on('command.run', { command: 'jumia-x-accounts' }, async $ => {
     await update($, view, () => ({ mode: 'list' }) as View)
     await update($, message, () => null)
     await reload($)
-    await $.ui.open({ id: PANE, title: 'Jumia accounts', focus: true })
+    await $.ui.open({ id: PANE, title: 'Jumia accounts (experimental)', focus: true })
     return { text: 'Jumia accounts panel opened.', isTextDisplayOnly: true }
   })
 
