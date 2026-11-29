@@ -148,15 +148,24 @@ It downloads the extension that matches your plugin version into your
 
 ### Set up your shops
 
-- **Already added your shops in Claude Code?** Nothing to do - leave the
-  extension's fields empty. Claude Desktop uses the same shops.
-- **Not using Claude Code?** Fill in the extension's **Client Id**,
-  **Refresh Token** and optionally **Account name** fields with one shop's
-  credentials. (For several shops without Claude Code, see
-  [Development](docs/DEVELOPMENT.md#other-mcp-clients) for the setup script.)
+The extension has nothing to fill in: it uses the shops already set up on
+this computer (stored in `~/.config/jumia-vendor-mcp/`).
 
-The `/jumia-accounts` panel is only in Claude Code; changes made there apply
-to Claude Desktop too.
+- **Using Claude Code too?** Add and edit shops with `/jumia-accounts` there
+  (see [Add your shops](#add-your-shops)). Claude Desktop uses the same shops,
+  and changes apply to both.
+- **Only Claude Desktop?** Add each shop with the setup script that comes in
+  the extension:
+  1. In Claude Desktop, open **Developer → Extensions → Open Extensions
+     Folder**, then the `jumia-vendor-mcp` folder inside it.
+  2. Open a terminal in that folder and run, once per shop:
+     ```
+     node src/setup.ts --account shop1 --label "My shop"
+     ```
+     It asks for the shop's **Client Id** and **Refresh Token** (see
+     [Get your Vendor Center credentials](#get-your-vendor-center-credentials)),
+     checks them and saves them. `node src/setup.ts --list` shows your shops.
+  3. Restart Claude Desktop, or turn the extension off and on.
 
 ### Update
 
