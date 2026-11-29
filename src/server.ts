@@ -83,6 +83,7 @@ import { ALL_ACCOUNTS, readCredentials } from "./credentials.ts";
 import * as heuristics from "./heuristics.ts";
 import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
+import * as payouts from "./payouts.ts";
 import * as reports from "./reports.ts";
 
 /** Single source of truth is plugin.json; scripts/release-check.ts keeps package.json in step with it. */
@@ -169,7 +170,7 @@ const WRITE_TOOLS = new Set([
 ]);
 
 /** Read-only report tools: the only ones that accept account "all" or a comma-separated list. */
-const REPORT_TOOLS = new Set(["orders_report", "returns_report", "pending_shipments"]);
+const REPORT_TOOLS = new Set(["orders_report", "returns_report", "pending_shipments", "payout_report"]);
 
 /** Pure helpers and account management - no Vendor Center account involved. */
 const ACCOUNTLESS_TOOLS = new Set(["check_content_policy", "merge_variant_fragments", "list_accounts"]);
@@ -1323,6 +1324,38 @@ registerTool(
     return jsonResult({
       accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
       ...(results.length > 1 ? { combined: reports.combineMoneyBuckets(ok) } : {}),
+    });
+  },
+);
+
+registerTool(
+  "payout_report",
+  {
+    description:
+      "Payout statements per account (and combined), from the public payout-statement API: one statement " +
+      "per shop per week with item revenue, shipping fees and credits, other revenue, fees, refunds and " +
+      "fees on refunds, subsidies, the payout amount and whether it has been paid. `totals` sums every " +
+      "field per currency and splits payouts into paid / unpaid (weeks with a 0 payout are counted separately as " +
+      "zeroPayoutStatements). Amounts are in local currency unless " +
+      "currency=USD. The API gives weekly totals only - it cannot show which order or claim a payment " +
+      "was for. Read-only.",
+    inputSchema: z.object({
+      since: z.string().optional().describe("Statements created on/after this date, YYYY-MM-DD; default 90 days ago."),
+      paid: z.boolean().optional().describe("true: paid statements only; false: unpaid only; omit for both."),
+      currency: z.enum(["LOCAL", "USD"]).default("LOCAL"),
+      include_statements: z.boolean().default(true).describe("false returns the totals only."),
+    }),
+  },
+  async ({ since, paid, currency, include_statements }) => {
+    if (since && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new Error(`since must be YYYY-MM-DD, got ${JSON.stringify(since)}.`);
+    const createdAfter = since ?? new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+    const results = await runForAccounts(registry, currentAccounts(), (ctx) =>
+      payouts.payoutReport(ctx.client, { createdAfter, paid, currency, includeStatements: include_statements }),
+    );
+    const ok = results.filter((r) => r.ok && r.value).map((r) => r.value!.totals);
+    return jsonResult({
+      accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
+      ...(results.length > 1 ? { combined: payouts.combineTotals(ok) } : {}),
     });
   },
 );

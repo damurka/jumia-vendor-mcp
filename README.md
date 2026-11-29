@@ -183,6 +183,8 @@ Ask Claude:
 - *"Orders report for this week"*
 - *"What's waiting to be packed?"*
 - *"Returns this month with reasons"*
+- *"Payout statements for all accounts since October"* - weekly revenue, fees,
+  refunds and payouts, and what is still unpaid
 
 ## Using several shops
 

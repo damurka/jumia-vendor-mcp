@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "jumia-vendor-mcp",
   "display_name": "Jumia Vendor Center",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Manage Jumia Vendor Center shops from Claude: catalog, orders, fulfilment, and reports across several accounts.",
   "long_description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs. Works with one or several Vendor Center accounts. Accounts are managed outside this extension and stored in ~/.config/jumia-vendor-mcp/: add them in Claude Code with /jumia-accounts, or run `node src/setup.ts --account <name>` from this extension's folder (Claude Desktop > Developer > Extensions > Open Extensions Folder). Nothing to fill in here.",
   "author": {
