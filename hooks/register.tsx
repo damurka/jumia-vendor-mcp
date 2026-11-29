@@ -92,7 +92,7 @@ async function remove($: EngineInterface, name: string): Promise<void> {
   const res = await cli($, { op: 'delete', name })
   if (!res.ok) return say($, res.error ?? 'Delete failed.', true)
   const note = res.stillInPluginConfig
-    ? `Deleted "${name}". It is still set in /plugin configure - clear it there to remove it fully.`
+    ? `Deleted "${name}". It is still set by the JUMIA_CLIENT_ID / JUMIA_REFRESH_TOKEN environment variables - remove those to remove it fully.`
     : `Deleted account "${name}".`
   await backToList($, note)
 }
@@ -100,7 +100,7 @@ async function remove($: EngineInterface, name: string): Promise<void> {
 function describe(a: AccountRow): string {
   const parts = [a.label, a.clientIdTail ? `client ${a.clientIdTail}` : null, a.hasToken ? null : 'no token']
   if (a.source === 'legacy') parts.push('credentials.json')
-  if (a.setInPluginConfig) parts.push('set in /plugin configure')
+  if (a.setInPluginConfig) parts.push('set by environment variables')
   return parts.filter(Boolean).join(' - ')
 }
 

@@ -95,21 +95,6 @@ while you type it.
 The first time, Claude Code asks whether to turn on the plugin's panel -
 choose to turn it on.
 
-<details>
-<summary>Only one shop, or the panel doesn't appear?</summary>
-
-- **`/plugin configure jumia-vendor-mcp`** - enter **Client Id** and
-  **Refresh Token** (and optionally an **Account name**), save, then run
-  `/reload-plugins`. This holds one shop.
-- **From a terminal** - run the setup script from the installed plugin
-  (find its folder with `claude mcp list`):
-
-  ```bash
-  node <plugin folder>/src/setup.ts --account shop-one --label "Shop One"
-  ```
-
-</details>
-
 ### Update
 
 New releases install themselves if auto-update is on for this marketplace
@@ -204,7 +189,7 @@ week"* gives a section per shop and combined totals.
 | Claude doesn't see the Jumia tools | Check Node.js 24+ is installed (`node --version`), then restart Claude Code / Claude Desktop. In Claude Code, `claude mcp list` shows whether `jumia-vendor-center` is connected. |
 | *Test login* shows the wrong shop | The Client Id and token were created under another shop's login. Sign in to the right shop's Vendor Center, create its own application and token, and update the account. |
 | A login stops working | Generate a new Refresh Token in that shop's Vendor Center and enter it in `/jumia-accounts`. |
-| The `/jumia-accounts` panel doesn't open | Use `/plugin configure` or the setup script (see *Only one shop, or the panel doesn't appear?* above). |
+| The `/jumia-accounts` panel doesn't open | Update Claude Code (`claude update`) and the plugin (`claude plugin update jumia-vendor-mcp@jumia-vendor-mcp`), restart, and run `/jumia-accounts` again. If Claude Code asked whether to turn on the plugin's panel and it was declined, it asks again in a new session - choose to turn it on. |
 | Claude Desktop runs two copies | Remove any old `jumia-vendor-center` entry from `claude_desktop_config.json` - `/jumia-desktop` tells you if there is one. |
 
 ## More documentation

@@ -4,9 +4,10 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in docs/DEVELOPMENT.md.
 
-## [0.3.5-experimental.1]
+## [0.3.6-experimental.1]
 
 Experimental branch only - never released or merged to main. See EXPERIMENTAL.md.
+Includes everything in 0.3.5.
 
 ### Added (experimental, unofficial)
 - `experimental_account_statement`, `experimental_promotion_revenue`,
@@ -23,6 +24,14 @@ Experimental branch only - never released or merged to main. See EXPERIMENTAL.md
   refunds, other revenue, subsidies, payout, paid or not - with totals per
   currency split into paid, unpaid and zero-payout weeks. Built on the public
   payout-statement API, which gives weekly totals only (no per-order lines).
+
+### Changed
+- **Claude Code: shops are added only through `/jumia-accounts` → Add account.**
+  The plugin's `/plugin configure` fields (Client Id, Refresh Token, Account
+  name) are removed, along with the README's "only one shop" fallback.
+  Accounts already saved (`~/.config/jumia-vendor-mcp/`) keep working;
+  credentials entered only in `/plugin configure` and never used are no longer
+  read - add them with Add account.
 
 ## [0.3.4]
 

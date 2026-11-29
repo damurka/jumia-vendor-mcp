@@ -47,7 +47,8 @@ experimental tools only read.
 
 ## Safeguards
 
-- Version `0.3.5-experimental.1`: never confused with a release.
+- Version `0.3.6-experimental.1`: never confused with a release, and newer
+  than the 0.3.5 release it is built on.
 - `npm run release:check -- --tag ...` refuses experimental versions, so the
   release workflow fails if this branch is ever tagged.
 - This branch's `marketplace.json` installs the branch itself (`"./"`), not a
