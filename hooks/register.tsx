@@ -157,7 +157,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column" gap={1}>
         <Text bold>{editing ? `Account: ${editing}` : 'New account'}</Text>
-        <Input key="name" label="Name          " value={f.name} placeholder="e.g. ac" onInput={setField('name')} onSubmit={setField('name')} />
+        <Input key="name" label="Name          " value={f.name} placeholder="e.g. alpha" onInput={setField('name')} onSubmit={setField('name')} />
         <Input key="label" label="Shop label    " value={f.label} placeholder="optional, e.g. the shop name" onInput={setField('label')} onSubmit={setField('label')} />
         <Input
           key="clientId"

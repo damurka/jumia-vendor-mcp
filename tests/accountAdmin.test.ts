@@ -82,9 +82,9 @@ test("changing the Client Id requires a new token", async () => {
 test("renaming moves the account to its new file", async () => {
   await withConfigDir(async () => {
     await saveAccount({ name: "alpha", clientId: "c1", refreshToken: "t1", label: "A" });
-    await saveAccount({ originalName: "alpha", name: "ac", clientId: "", refreshToken: "" });
-    assert.deepEqual((await listAccounts()).map((a) => a.name), ["ac"]);
-    assert.equal((await readCredentials(accountCredentialsPath("ac")))?.refresh_token, "t1");
+    await saveAccount({ originalName: "alpha", name: "main", clientId: "", refreshToken: "" });
+    assert.deepEqual((await listAccounts()).map((a) => a.name), ["main"]);
+    assert.equal((await readCredentials(accountCredentialsPath("main")))?.refresh_token, "t1");
     await assert.rejects(fs.stat(accountCredentialsPath("alpha")));
   });
 });
@@ -95,9 +95,9 @@ test("editing the 0.2.0 credentials.json account keeps it in place; renaming it 
     await saveAccount({ originalName: "default", name: "default", label: "Main shop" });
     assert.equal((await readCredentials(legacyCredentialsPath()))?.label, "Main shop");
 
-    await saveAccount({ originalName: "default", name: "ac" });
+    await saveAccount({ originalName: "default", name: "main" });
     assert.equal(await readCredentials(legacyCredentialsPath()), null);
-    assert.equal((await readCredentials(accountCredentialsPath("ac")))?.client_id, "legacy-client");
+    assert.equal((await readCredentials(accountCredentialsPath("main")))?.client_id, "legacy-client");
   });
 });
 
