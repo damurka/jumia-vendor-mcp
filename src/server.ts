@@ -81,7 +81,7 @@ import { VendorApiClient } from "./client.ts";
 import { discoverAccounts, loadAccountSettings } from "./config.ts";
 import { ALL_ACCOUNTS, readCredentials } from "./credentials.ts";
 import * as heuristics from "./heuristics.ts";
-import { EXPERIMENTAL_NOTE, InternalApi, summarisePromotions } from "./internal.ts";
+import { buildSubscription, EXPERIMENTAL_NOTE, InternalApi, minStockOf, summarisePromotions } from "./internal.ts";
 import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
 import * as payouts from "./payouts.ts";
@@ -169,6 +169,7 @@ const WRITE_TOOLS = new Set([
   "print_shipping_labels",
   "create_consignment",
   "update_consignment",
+  "experimental_join_promotions",
 ]);
 
 /** Read-only report tools: the only ones that accept account "all" or a comma-separated list. */
@@ -1465,6 +1466,83 @@ Top products in promotions for one shop over the last 7, 30 or 90 days - page ` 
     }
     const result = await internalOf(ctx).getPromotionProductKpis(String(shop.id), days, size, page);
     return jsonResult({ experimental: EXPERIMENTAL_NOTE, shop: shop.name, days, page, products: result });
+  },
+);
+
+registerTool(
+  "experimental_join_promotions",
+  {
+    description:
+      `${EXPERIMENTAL_NOTE}\n\nWRITE. Join Jumia campaigns for ONE account's shop at a flat discount on every ` +
+      "eligible product - what the portal's Store discount does: current stock as promo stock, only products " +
+      "with the campaign's minimum stock, promo price = price minus the discount (rounded down). Products the " +
+      "discount would push below their minimum selling price are skipped. Already-submitted products are not " +
+      "eligible again. `promotion_ids` defaults to every OPEN campaign whose registration hasn't closed. " +
+      "dry_run (default true) only reports what would be submitted - set dry_run=false only after the person " +
+      "has confirmed the shop, campaigns and discount.",
+    inputSchema: z.object({
+      discount_percent: z.number().min(1).max(90),
+      promotion_ids: z.array(z.string()).optional(),
+      name_contains: z.string().optional().describe("Only campaigns whose name contains this text, e.g. DealFest."),
+      dry_run: z.boolean().default(true),
+      shop_id: z.string().optional(),
+    }),
+  },
+  async ({ discount_percent, promotion_ids, name_contains, dry_run, shop_id }) => {
+    const ctx = await getCtx();
+    const shop = await shopFor(ctx, shop_id);
+    const api = internalOf(ctx);
+    const now = Date.now();
+    let campaigns = await api.listOpenPromotions(String(shop.id));
+    campaigns = campaigns.filter((c) => !c.registrationEndDate || Date.parse(String(c.registrationEndDate)) > now);
+    if (promotion_ids?.length) campaigns = campaigns.filter((c) => promotion_ids.includes(String(c.sid)));
+    if (name_contains) campaigns = campaigns.filter((c) => String(c.displayName ?? "").toLowerCase().includes(name_contains.toLowerCase()));
+
+    const results: JsonRecord[] = [];
+    for (const c of campaigns) {
+      const name = String(c.displayName ?? c.sid);
+      const row: JsonRecord = { campaign: name, id: c.sid, registrationEnds: c.registrationEndDate };
+      try {
+        const min = Number(c.minDiscount), max = Number(c.maxDiscount);
+        if (Number.isFinite(min) && discount_percent < min) throw new Error(`discount below the campaign minimum ${min}%`);
+        if (Number.isFinite(max) && discount_percent > max) throw new Error(`discount above the campaign maximum ${max}%`);
+        const slots = await api.getOpenSlots(String(c.sid));
+        if (slots.length === 0) throw new Error("no slot open for subscription");
+        const slot = slots[0]!;
+        row.slot = `${String(slot.startDate).slice(0, 16)} to ${String(slot.endDate).slice(0, 16)}`;
+        const eligible = await api.listEligibleProducts(String(shop.id), String(c.sid));
+        const { items, skipped } = buildSubscription(eligible, { discountPercent: discount_percent, slotSid: String(slot.sid), minStock: minStockOf(c) });
+        Object.assign(row, { eligible: eligible.length, toSubmit: items.length, skipped: skipped.length });
+        const reasons: Record<string, number> = {};
+        for (const s of skipped) reasons[s.reason.replace(/[0-9.]+/g, "#")] = (reasons[s.reason.replace(/[0-9.]+/g, "#")] ?? 0) + 1;
+        row.skippedBecause = reasons;
+        if (!dry_run && items.length > 0) {
+          let submitted = 0;
+          for (let i = 0; i < items.length; i += 50) {
+            const batch = items.slice(i, i + 50);
+            await withAudit(ctx.client, ctx.audit, "experimental_join_promotions", { promotion: c.sid, name, shop: shop.id, discount_percent, count: batch.length }, () =>
+              api.subscribeProducts(String(c.sid), String(shop.id), batch),
+            );
+            submitted += batch.length;
+          }
+          row.submitted = submitted;
+          row.nowSubscribed = await api.countSubscribed(String(c.sid), String(shop.id)).catch(() => null);
+        }
+      } catch (e) {
+        row.error = (e as Error).message;
+      }
+      results.push(row);
+    }
+    const sum = (k: string) => results.reduce((s, r) => s + (Number(r[k]) || 0), 0);
+    return jsonResult({
+      experimental: EXPERIMENTAL_NOTE,
+      shop: shop.name,
+      dryRun: dry_run,
+      discountPercent: discount_percent,
+      campaigns: results.length,
+      totals: { eligible: sum("eligible"), toSubmit: sum("toSubmit"), skipped: sum("skipped"), submitted: sum("submitted"), errors: results.filter((r) => r.error).length },
+      results,
+    });
   },
 );
 

@@ -103,3 +103,30 @@ test("summarisePromotions: totals, campaign windows, top products, duplicates co
   assert.equal(s.campaigns[0]!.window, "2026-10-29 to 2026-11-30");
   assert.deepEqual(s.noSalesWithMostViews.map((p) => p.sellerSku), ["SKU-headphones"]);
 });
+
+test("buildSubscription: 10% off rounded down, current stock as promo stock, min stock and minimum selling price respected", async () => {
+  const { buildSubscription } = await import("../src/internal.ts");
+  const bc = (price: number, msp: number | null = null) => [{ code: "jumia-ke", price, minimumSellingPrice: msp }];
+  const { items, skipped } = buildSubscription(
+    [
+      { sid: "a", sellerSku: "A", price: 7800, stock: 50, businessClients: bc(7800) },
+      { sid: "b", sellerSku: "B", price: 559, stock: 9, businessClients: bc(559) },
+      { sid: "c", sellerSku: "C", price: 3000, stock: 100, businessClients: bc(3000, 3000) },
+      { sid: "d", sellerSku: "D", price: 4500, stock: null, businessClients: bc(4500) },
+      { sid: "e", sellerSku: "E", price: 680, stock: 3, businessClients: bc(680) },
+    ],
+    { discountPercent: 10, slotSid: "slot-1", minStock: 5 },
+  );
+  assert.deepEqual(items, [
+    { sid: "a", price: 7020, stock: 50, promotionSlotSid: "slot-1" },
+    { sid: "b", price: 503, stock: 9, promotionSlotSid: "slot-1" },
+  ]);
+  assert.deepEqual(skipped.map((s) => s.sellerSku), ["C", "D", "E"]);
+  assert.match(skipped[0]!.reason, /minimum selling price 3000/);
+});
+
+test("minStockOf reads the campaign's available_stock criterion", async () => {
+  const { minStockOf } = await import("../src/internal.ts");
+  assert.equal(minStockOf({ promotionEligibilityCriteria: [{ type: "product", criterias: [{ name: "available_stock", values: ["5"] }] }] }), 5);
+  assert.equal(minStockOf({}), 1);
+});
