@@ -47,3 +47,59 @@ test("a refused call surfaces as an error instead of being retried", async () =>
   await assert.rejects(() => api.getPromotionProductKpis("shop-1", 7, 4));
   assert.equal(calls.length, 1);
 });
+
+function kpiRow(sid: string, items: number, gmv: number, pv: number, start = "2026-10-29T23:00:00Z", end = "2026-11-30T23:59:00Z") {
+  return {
+    sid,
+    productName: `Product ${sid}`,
+    sellerSku: `SKU-${sid}`,
+    currency: "KES",
+    periodModel: { startDate: start, endDate: end },
+    kpiResponseModels: [
+      { kpiName: "gross_items_campaign", kpiValue: String(items) },
+      { kpiName: "gmv_campaign", kpiValue: String(gmv) },
+      { kpiName: "pv_campaign", kpiValue: String(pv) },
+    ],
+  };
+}
+
+test("all pages: follows 0-based pages until the last one", async () => {
+  const pages = [[kpiRow("a", 1, 100, 5)], [kpiRow("b", 2, 300, 9)], [kpiRow("c", 0, 0, 40)]];
+  const seen: string[] = [];
+  const tokens = { getAccessToken: async () => "t" } as unknown as TokenManager;
+  const fetchFn = (async (url: URL | string) => {
+    const page = Number(new URL(String(url)).searchParams.get("page"));
+    seen.push(String(page));
+    return new Response(JSON.stringify({ content: pages[page], last: page === pages.length - 1, totalElements: 3 }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const all = await new InternalApi(tokens, { fetchFn }).getAllPromotionProductKpis("shop-1", 30);
+  assert.deepEqual(seen, ["0", "1", "2"]);
+  assert.equal(all.rows.length, 3);
+  assert.equal(all.stoppedBecause, "last page");
+});
+
+test("all pages: stops if the API ignores page and repeats itself", async () => {
+  const tokens = { getAccessToken: async () => "t" } as unknown as TokenManager;
+  const fetchFn = (async () => new Response(JSON.stringify({ content: [kpiRow("a", 1, 100, 5)], last: false }), { status: 200 })) as unknown as typeof fetch;
+  const all = await new InternalApi(tokens, { fetchFn }).getAllPromotionProductKpis("shop-1", 30);
+  assert.equal(all.rows.length, 1);
+  assert.match(all.stoppedBecause, /ignores page/);
+});
+
+test("summarisePromotions: totals, campaign windows, top products, duplicates counted once", async () => {
+  const { summarisePromotions } = await import("../src/internal.ts");
+  const rows = [
+    kpiRow("clipper", 1, 4455, 39, "2026-09-13T23:00:00Z", "2026-09-20T10:00:00Z"),
+    kpiRow("clipper", 1, 4455, 37, "2026-09-13T23:00:00Z", "2026-09-20T10:00:00Z"), // repeated by the API
+    kpiRow("chair", 1, 9619, 26),
+    kpiRow("cover", 3, 3180, 13),
+    kpiRow("headphones", 0, 0, 29),
+  ];
+  const s = summarisePromotions(rows, 2);
+  assert.equal(s.duplicatesRemoved, 1);
+  assert.deepEqual(s.totals, { entries: 4, itemsSold: 5, revenue: 17254, pageViews: 107, products: 4, productsWithSales: 3 });
+  assert.deepEqual(s.topProducts.map((p) => p.sellerSku), ["SKU-chair", "SKU-clipper"]);
+  assert.equal(s.campaigns.length, 2);
+  assert.equal(s.campaigns[0]!.window, "2026-10-29 to 2026-11-30");
+  assert.deepEqual(s.noSalesWithMostViews.map((p) => p.sellerSku), ["SKU-headphones"]);
+});

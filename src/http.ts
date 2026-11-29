@@ -112,17 +112,19 @@ export class VendorApiHttp {
   private readonly limiter: RateLimiter;
   private readonly maxRetries: number;
   private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs: number;
 
   constructor(
     apiBaseUrl: string,
     tokenManager: TokenManager,
-    options: { rateLimitRps?: number; rateLimitRpm?: number; maxRetries?: number; fetchFn?: typeof fetch } = {},
+    options: { rateLimitRps?: number; rateLimitRpm?: number; maxRetries?: number; fetchFn?: typeof fetch; timeoutMs?: number } = {},
   ) {
     this.baseUrl = apiBaseUrl.replace(/\/+$/, "");
     this.tokens = tokenManager;
     this.limiter = new RateLimiter(options.rateLimitRps ?? 4, options.rateLimitRpm ?? 200);
     this.maxRetries = options.maxRetries ?? 4;
     this.fetchFn = options.fetchFn ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 30_000;
   }
 
   async request(method: string, path: string, options: RequestOptions = {}): Promise<Response> {
@@ -148,7 +150,7 @@ export class VendorApiHttp {
           ...(options.jsonBody !== undefined ? { "Content-Type": "application/json" } : {}),
         },
         body: options.jsonBody !== undefined ? JSON.stringify(options.jsonBody) : undefined,
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
 
       if (resp.status < 400) {

@@ -81,7 +81,7 @@ import { VendorApiClient } from "./client.ts";
 import { discoverAccounts, loadAccountSettings } from "./config.ts";
 import { ALL_ACCOUNTS, readCredentials } from "./credentials.ts";
 import * as heuristics from "./heuristics.ts";
-import { EXPERIMENTAL_NOTE, InternalApi } from "./internal.ts";
+import { EXPERIMENTAL_NOTE, InternalApi, summarisePromotions } from "./internal.ts";
 import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
 import * as payouts from "./payouts.ts";
@@ -1440,15 +1440,31 @@ Top products in promotions for one shop over the last 7, 30 or 90 days - page ` 
       "views, items sold and revenue per product, as in the portal's \"Highlight products\". Read-only.",
     inputSchema: z.object({
       days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(7),
+      all_pages: z
+        .boolean()
+        .default(false)
+        .describe("true: fetch every page and return a summary (totals, per campaign window, top products) instead of raw rows."),
+      page: z.number().int().min(0).default(0).describe("0-based page, when all_pages is false."),
       size: z.number().int().min(1).max(100).default(20),
+      top: z.number().int().min(1).max(200).default(25).describe("With all_pages: how many top products to list."),
       shop_id: z.string().optional(),
     }),
   },
-  async ({ days, size, shop_id }) => {
+  async ({ days, all_pages, page, size, top, shop_id }) => {
     const ctx = await getCtx();
     const shop = await shopFor(ctx, shop_id);
-    const result = await internalOf(ctx).getPromotionProductKpis(String(shop.id), days, size);
-    return jsonResult({ experimental: EXPERIMENTAL_NOTE, shop: shop.name, days, products: result });
+    if (all_pages) {
+      const all = await internalOf(ctx).getAllPromotionProductKpis(String(shop.id), days, { size: 100 });
+      return jsonResult({
+        experimental: EXPERIMENTAL_NOTE,
+        shop: shop.name,
+        days,
+        fetched: { rows: all.rows.length, pages: all.pagesFetched, apiTotal: all.totalElements, stoppedBecause: all.stoppedBecause },
+        summary: summarisePromotions(all.rows, top),
+      });
+    }
+    const result = await internalOf(ctx).getPromotionProductKpis(String(shop.id), days, size, page);
+    return jsonResult({ experimental: EXPERIMENTAL_NOTE, shop: shop.name, days, page, products: result });
   },
 );
 
