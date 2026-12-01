@@ -4,6 +4,16 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in docs/DEVELOPMENT.md.
 
+## [0.4.1]
+
+### Changed
+- **`daily-briefing` prompt** now includes delivery tables (To Pack + Ready to
+  Ship) with a Source column that cross-references undamaged returns — shows
+  Reuse or Buy per item so the seller knows what to pick up vs purchase.
+- **`fulfillment-pipeline` prompt** updated with the same Source column and
+  reusable vs damaged return split.
+- Server instructions document the "items for delivery today/tomorrow" workflow.
+
 ## [0.4.0]
 
 ### Added
