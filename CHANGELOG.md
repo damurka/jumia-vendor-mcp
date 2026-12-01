@@ -4,6 +4,33 @@ Each release is a git tag `jumia-vendor-mcp--v<version>` (made by
 `claude plugin tag`), with the matching section below as its GitHub Release
 notes. See "Releasing" in docs/DEVELOPMENT.md.
 
+## [0.4.0]
+
+### Added
+- **MCP resources**: `docs://workflows` (8 operational workflow guides) and
+  `docs://api-reference` (API limitations, field reference) — readable by any
+  MCP client for context without tool calls.
+- **MCP prompts**: 8 template prompts (`daily-briefing`, `restock-check`,
+  `returns-analysis`, `fulfillment-pipeline`, `payout-check`, `stock-coverage`,
+  `catalog-audit`, `weekly-report`) — invokable by any MCP client.
+- **`daily_briefing`**: morning overview in one call — today vs yesterday
+  orders, fulfillment pipeline, urgent orders (>2 days), payout totals.
+- **`restock_check`**: stock health in one call — out-of-stock items, low-stock
+  with days-until-zero burn rate, return hotspots.
+- **`stock_coverage`**: per-SKU shortfall for all pending orders in one call.
+- **`catalog_audit`**: combined scan — dead listings, duplicates, content
+  quality, pricing issues, missing images.
+- `docs/WORKFLOWS.md` — 8 step-by-step operational workflows.
+
+### Fixed
+- **Schema portability**: `additionalProperties: {}` → `true` and
+  `type: ["string","null"]` → `anyOf` branches, fixing warnings in MCP
+  Inspector and compatibility with Gemini / OpenAPI-subset clients.
+
+### Changed
+- Server instructions expanded for multi-client onboarding (aggregate tool
+  routing, efficiency tips, resource/prompt pointers).
+
 ## [0.3.5]
 
 ### Added

@@ -85,6 +85,7 @@ import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
 import * as payouts from "./payouts.ts";
 import * as reports from "./reports.ts";
+import * as workflows from "./workflows.ts";
 
 /** Single source of truth is plugin.json; scripts/release-check.ts keeps package.json in step with it. */
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -92,14 +93,207 @@ const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", impor
 export const server = new McpServer(
   { name: "jumia-vendor-center", version: VERSION },
   {
-    instructions:
-      "Tools for Jumia Vendor Center (GPM catalog + GOP order APIs). Read each tool's description before " +
-      "using it - several document real limitations of the underlying API (no delete, no merge, which " +
-      "product fields are actually updatable) that change what 'success' looks like. Several Vendor " +
-      "Center accounts may be configured: call list_accounts first, pass `account` to every tool when " +
-      "there is more than one, and prefer orders_report / returns_report / pending_shipments (which " +
-      'accept account "all") over paging list_orders for summaries.',
+    instructions: [
+      "Tools for Jumia Vendor Center (GPM catalog + GOP order APIs).",
+      "",
+      "SETUP: call list_accounts first. Pass `account` to every tool when multiple accounts exist.",
+      "",
+      "EFFICIENCY — use the right tool for the job:",
+      "- Morning overview → daily_briefing (one call, replaces 4-tool chain)",
+      "- Stock health → restock_check (one call: out-of-stock, low-stock with burn rate, return hotspots)",
+      "- Can I fulfill orders? → stock_coverage (one call: per-SKU shortfall)",
+      "- Catalog cleanup → catalog_audit (one call: dead listings, duplicates, quality, pricing)",
+      "- Order summary → orders_report (server-side aggregated), NOT paginated list_orders",
+      "- Returns/failures → returns_report, NOT list_orders + get_order_items per order",
+      "- Fulfillment queue → pending_shipments (toPack/readyToShip with aging)",
+      "- Payouts → payout_report (paid/unpaid totals, weekly statements)",
+      "- Report tools accept account=\"all\" for cross-account summaries.",
+      "- list_products and list_orders default to summary=true (compact output).",
+      "",
+      "API LIMITATIONS (read before using write tools):",
+      "- No delete endpoint — deactivate_products sets INACTIVE, listing still exists.",
+      "- No merge endpoint — find_duplicate_products only reports candidates.",
+      "- Write tools need variation_id (variations[].id), NOT the product-set id.",
+      "- create_products: parentSku is REQUIRED even for standalone products (set = sellerSku).",
+      "- All writes are async feeds — poll with get_feed_status.",
+      "- All writes are logged to a local audit file.",
+      "",
+      "Read the 'workflows' resource for detailed step-by-step operational workflows.",
+    ].join("\n"),
   },
+);
+
+// ======================================================================
+// Resources — docs any MCP client can read on demand
+// ======================================================================
+
+const WORKFLOWS_PATH = new URL("../docs/WORKFLOWS.md", import.meta.url);
+
+server.registerResource(
+  "workflows",
+  "docs://workflows",
+  { description: "8 operational workflows: restock, returns, daily/weekly reports, payouts, fulfillment, stock coverage, product management, catalog audit" },
+  async (uri) => ({
+    contents: [{ uri: uri.href, text: readFileSync(WORKFLOWS_PATH, "utf8"), mimeType: "text/markdown" }],
+  }),
+);
+
+server.registerResource(
+  "api-reference",
+  "docs://api-reference",
+  { description: "API limitations, write-tool caveats, and field reference for Jumia Vendor Center" },
+  async (uri) => ({
+    contents: [{
+      uri: uri.href,
+      text: [
+        "# Jumia Vendor Center API Reference",
+        "",
+        "## Write tool caveats",
+        "- No delete endpoint — `deactivate_products` sets INACTIVE, listing still exists.",
+        "- No merge endpoint — `find_duplicate_products` only reports candidates.",
+        "- All write tools are async feeds — poll with `get_feed_status` until COMPLETED/FAILED.",
+        "- Write tools need the **variation** id (`variations[].id` from `list_products`), NOT the product-set id.",
+        "- `create_products`: `parentSku` is REQUIRED even for standalone products — set it equal to `sellerSku`.",
+        "- Text fields are checked against a content blacklist before the API is called.",
+        "- All writes are logged to a local JSONL audit file.",
+        "",
+        "## Product structure (3 levels)",
+        "- **Product set**: top-level record (name, brand, category, images). Has an `id` (product-set id).",
+        "- **Variation**: size/color variant under a product set. Has its own `id` (variation_id = productSid). This is what write tools need.",
+        "- **Business client**: a country-level offering under a variation (status, QC, price). Has a `code` (e.g. `jumia-ke`).",
+        "",
+        "## Field mutability after creation",
+        "- **Changeable**: price (`update_price`), stock (`update_stock`), status (active/inactive), simple attributes, brand, GTIN, variation name.",
+        "- **NOT changeable via API**: main image, main category, parent SKU. These require Jumia catalog ops.",
+        "",
+        "## Order statuses",
+        "- PENDING → READY_TO_SHIP → SHIPPED → DELIVERED",
+        "- PENDING → CANCELED (by seller via `cancel_order_items`)",
+        "- SHIPPED → FAILED (delivery failure) → RETURNED",
+        "",
+        "## Rate limits",
+        "- 4 requests/second, 200 requests/minute (enforced server-side by the MCP).",
+        "- Catalog scans of 2000+ products take multiple pages — use `cached: true` options when available.",
+      ].join("\n"),
+      mimeType: "text/markdown",
+    }],
+  }),
+);
+
+// ======================================================================
+// Prompts — template prompts any MCP client can invoke
+// ======================================================================
+
+server.registerPrompt(
+  "daily-briefing",
+  { description: "Morning operational briefing" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run daily_briefing. Present as sections: NEW ORDERS (today vs yesterday) | TO PACK (with aging, urgent if >24h) | DELIVERED | RETURNS | STOCK ALERTS | PAYOUTS | ACTION ITEMS (ranked by urgency).",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "restock-check",
+  { description: "What products need restocking" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run restock_check. Present: OUT OF STOCK (urgent, list all) | LOW STOCK (with days-until-zero) | RETURN HOTSPOTS (products with high return rates). End with a BUY LIST sorted by urgency.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "returns-analysis",
+  { description: "Returns and failed deliveries with blame assignment" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run returns_report for last_week. Categorize each return by blame: COURIER (damaged in transit, late), CUSTOMER (refused, changed mind), SELLER (wrong item, QC), JUMIA (warehouse). Show: blame | count | amount | claimable? Total the claimable amount (courier + Jumia fault). Flag any product with 3+ returns.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "fulfillment-pipeline",
+  { description: "Orders at each fulfillment stage with aging" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run pending_shipments. Show the fulfillment pipeline: TO PACK (order item IDs, products, days waiting — urgent if >24h) | READY TO SHIP (days since packed — late if >48h) | AT JUMIA WAREHOUSE. Then run returns_report period=last_7_days for FAILED DELIVERIES. Ask if I want to pack the pending orders.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "payout-check",
+  { description: "How much Jumia owes you" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run payout_report for last 90 days. Show: PAID (total, by week) | UNPAID (total, oldest date) | breakdown (revenue, shipping, commissions, refunds, fees). Then run orders_report for the same period to compare delivered value vs payouts — flag if gap > 5%.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "stock-coverage",
+  { description: "Can current stock fulfill pending orders" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run stock_coverage. Show per-SKU: Needed | In Stock | Shortfall. For uncovered SKUs, list the specific orders that can't be fulfilled (oldest first). Suggest: PACK (what's fulfillable), CANCEL (no stock, oldest SLA), RESTOCK (emergency buy list).",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "catalog-audit",
+  { description: "Full catalog health scan" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run catalog_audit. Present by priority: DEACTIVATE (dead/outdated listings) | MERGE (duplicates/variant fragments) | FIX (short descriptions, few images, content policy) | REPRICE (pricing issues). End with summary: X healthy | X needs attention | X duplicate clusters.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "weekly-report",
+  { description: "Weekly performance summary with trends" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run orders_report for last_week AND the week before (for trend). Run returns_report for last_week. Run payout_report. Calculate delivery rate %, return rate %, week-over-week changes. Present: ORDERS (trend) | REVENUE | RETURNS (rate + top reasons + claimable) | PAYOUTS | ACTION ITEMS.",
+      },
+    }],
+  }),
 );
 
 // ======================================================================
@@ -189,6 +383,30 @@ async function accountLabel(ctx: AccountContext): Promise<string> {
   } catch {
     return `Account: ${ctx.name}`;
   }
+}
+
+/**
+ * Walk a JSON Schema tree and fix portability issues the MCP Inspector flags:
+ *  - `"additionalProperties": {}` → `"additionalProperties": true`
+ *  - `"type": ["string","null"]`  → `{"anyOf": [{"type":"string"},{"type":"null"}]}`
+ */
+function fixSchemaPortability(schema: unknown): unknown {
+  if (schema === null || schema === undefined || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) return schema.map(fixSchemaPortability);
+
+  const obj = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === "additionalProperties" && typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0) {
+      out[key] = true;
+    } else if (key === "type" && Array.isArray(value)) {
+      out.anyOf = value.map((t: unknown) => ({ type: t }));
+    } else {
+      out[key] = fixSchemaPortability(value);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1361,7 +1579,102 @@ registerTool(
   },
 );
 
+// ======================================================================
+// Aggregate workflow tools
+// ======================================================================
+
+registerTool(
+  "daily_briefing",
+  {
+    description:
+      "Morning overview in one call: today's + yesterday's order summary, pending fulfillment pipeline, " +
+      "urgent orders (>2 days old), and payout totals. Replaces multi-tool chaining.",
+    inputSchema: z.object({
+      utc_offset_hours: z.number().default(3),
+      lookback_days: z.number().int().default(30),
+    }),
+  },
+  async ({ utc_offset_hours, lookback_days }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.dailyBriefing(client, { utcOffsetHours: utc_offset_hours, lookbackDays: lookback_days }));
+  },
+);
+
+registerTool(
+  "restock_check",
+  {
+    description:
+      "Stock health report: out-of-stock items, low-stock items with burn rate, and return hotspots. " +
+      "Cross-references current stock with recent returns to estimate days-until-zero.",
+    inputSchema: z.object({
+      low_stock_threshold: z.number().int().default(5),
+      max_products: z.number().int().default(2000),
+      lookback_days: z.number().int().default(30),
+      utc_offset_hours: z.number().default(3),
+    }),
+  },
+  async ({ low_stock_threshold, max_products, lookback_days, utc_offset_hours }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.restockCheck(client, {
+      lowStockThreshold: low_stock_threshold,
+      maxProducts: max_products,
+      lookbackDays: lookback_days,
+      utcOffsetHours: utc_offset_hours,
+    }));
+  },
+);
+
+registerTool(
+  "stock_coverage",
+  {
+    description:
+      "Check if current stock can fulfill all pending orders. Returns per-SKU shortfall for uncovered items.",
+    inputSchema: z.object({
+      lookback_days: z.number().int().default(30),
+      utc_offset_hours: z.number().default(3),
+    }),
+  },
+  async ({ lookback_days, utc_offset_hours }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.stockCoverage(client, { lookbackDays: lookback_days, utcOffsetHours: utc_offset_hours }));
+  },
+);
+
+registerTool(
+  "catalog_audit",
+  {
+    description:
+      "Full catalog health scan: outdated listings, duplicates, content quality (short names/descriptions, " +
+      "blacklist words), pricing issues, missing images. Returns actionable counts and top items per category.",
+    inputSchema: z.object({
+      max_products: z.number().int().default(2000),
+      shop_id: z.string().optional(),
+      category_code: z.string().optional(),
+    }),
+  },
+  async ({ max_products, shop_id, category_code }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.catalogAudit(client, { maxProducts: max_products, shopId: shop_id, categoryCode: category_code }));
+  },
+);
+
 async function main(): Promise<void> {
+  const mcpServer = server as unknown as { setToolRequestHandlers(): void };
+  mcpServer.setToolRequestHandlers();
+
+  const rawServer = server.server;
+  const handlers = (rawServer as unknown as { _requestHandlers: Map<string, Function> })._requestHandlers;
+  const originalToolsList = handlers.get("tools/list")!;
+  handlers.set("tools/list", async (...args: unknown[]) => {
+    const result = await originalToolsList.apply(rawServer, args) as { tools: Array<{ inputSchema?: unknown }> };
+    if (result?.tools) {
+      for (const tool of result.tools) {
+        if (tool.inputSchema) tool.inputSchema = fixSchemaPortability(tool.inputSchema);
+      }
+    }
+    return result;
+  });
+
   await server.connect(new StdioServerTransport());
 }
 
