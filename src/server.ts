@@ -106,6 +106,7 @@ export const server = new McpServer(
       "- Order summary → orders_report (server-side aggregated), NOT paginated list_orders",
       "- Returns/failures → returns_report, NOT list_orders + get_order_items per order",
       "- Fulfillment queue → pending_shipments (toPack/readyToShip with aging)",
+      "- Items for delivery today/tomorrow → pending_shipments + returns_report: show To Pack and Ready to Ship tables with columns (order, product, region, waiting, payment, Source). Source = 'Reuse' if exact product+color match in undamaged returns, 'Buy' if not. Then list reusable (undamaged) returns to pick up and damaged returns separately. Also part of daily-briefing.",
       "- Payouts → payout_report (paid/unpaid totals, weekly statements)",
       "- Report tools accept account=\"all\" for cross-account summaries.",
       "- list_products and list_orders default to summary=true (compact output).",
@@ -192,7 +193,7 @@ server.registerPrompt(
       role: "user" as const,
       content: {
         type: "text" as const,
-        text: "Run daily_briefing. Present as sections: NEW ORDERS (today vs yesterday) | TO PACK (with aging, urgent if >24h) | DELIVERED | RETURNS | STOCK ALERTS | PAYOUTS | ACTION ITEMS (ranked by urgency).",
+        text: "Run daily_briefing, pending_shipments, and returns_report (last_7_days). Present as sections: NEW ORDERS (today vs yesterday) | ITEMS FOR TODAY/TOMORROW — TO PACK table and READY TO SHIP table, each with columns: order, product, region, waiting, payment, Source. The Source column cross-references each item against undamaged returns: 'Reuse' if an exact product+color match exists, 'Buy' if not (note near-matches). | REUSABLE RETURNS (undamaged items to pick up) | NOT REUSABLE (damaged) | DELIVERED | STOCK ALERTS | PAYOUTS | ACTION ITEMS (ranked by urgency).",
       },
     }],
   }),
@@ -234,7 +235,7 @@ server.registerPrompt(
       role: "user" as const,
       content: {
         type: "text" as const,
-        text: "Run pending_shipments. Show the fulfillment pipeline: TO PACK (order item IDs, products, days waiting — urgent if >24h) | READY TO SHIP (days since packed — late if >48h) | AT JUMIA WAREHOUSE. Then run returns_report period=last_7_days for FAILED DELIVERIES. Ask if I want to pack the pending orders.",
+        text: "Run pending_shipments and returns_report (last_7_days). Show: TO PACK table (order, product, region, waiting, payment, Source) | READY TO SHIP table (same columns). The Source column cross-references each item against undamaged returns: 'Reuse' if an exact product+color match exists, 'Buy' if not (note near-matches like same product different color). Then: REUSABLE RETURNS (undamaged items to pick up from Jumia) | NOT REUSABLE (damaged/content mismatch). Ask if I want to pack the pending orders.",
       },
     }],
   }),
