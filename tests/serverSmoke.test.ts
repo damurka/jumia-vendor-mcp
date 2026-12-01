@@ -33,6 +33,8 @@ interface InternalRegisteredTool {
 }
 interface InternalMcpServer {
   _registeredTools: Record<string, InternalRegisteredTool>;
+  _registeredResources: Record<string, unknown>;
+  _registeredPrompts: Record<string, unknown>;
 }
 
 test("all expected tools are registered", () => {
@@ -74,6 +76,10 @@ test("all expected tools are registered", () => {
     "returns_report",
     "pending_shipments",
     "payout_report",
+    "daily_briefing",
+    "restock_check",
+    "stock_coverage",
+    "catalog_audit",
   ];
   const missing = expected.filter((name) => !names.has(name));
   assert.deepEqual(missing, [], `missing tools: ${missing.join(", ")}`);
@@ -146,4 +152,28 @@ test("with two accounts, tools need `account`, and only report tools accept \"al
     () => internal._registeredTools.orders_report.handler({}),
     (err: Error) => err.message.includes('or "all"'),
   );
+});
+
+test("MCP resources are registered", () => {
+  const internal = serverModule.server as unknown as InternalMcpServer;
+  const resourceNames = Object.keys(internal._registeredResources);
+  assert.ok(resourceNames.includes("docs://workflows"), `missing workflows resource, got: ${resourceNames}`);
+  assert.ok(resourceNames.includes("docs://api-reference"), `missing api-reference resource, got: ${resourceNames}`);
+});
+
+test("MCP prompts are registered", () => {
+  const internal = serverModule.server as unknown as InternalMcpServer;
+  const promptNames = Object.keys(internal._registeredPrompts);
+  const expected = [
+    "daily-briefing",
+    "restock-check",
+    "returns-analysis",
+    "fulfillment-pipeline",
+    "payout-check",
+    "stock-coverage",
+    "catalog-audit",
+    "weekly-report",
+  ];
+  const missing = expected.filter((name) => !promptNames.includes(name));
+  assert.deepEqual(missing, [], `missing prompts: ${missing.join(", ")}`);
 });
