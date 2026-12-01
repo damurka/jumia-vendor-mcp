@@ -86,6 +86,7 @@ import type { JsonRecord } from "./heuristics.ts";
 import { VendorApiHttp } from "./http.ts";
 import * as payouts from "./payouts.ts";
 import * as reports from "./reports.ts";
+import * as workflows from "./workflows.ts";
 
 /** Single source of truth is plugin.json; scripts/release-check.ts keeps package.json in step with it. */
 const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
@@ -93,14 +94,207 @@ const VERSION: string = JSON.parse(readFileSync(new URL("../package.json", impor
 export const server = new McpServer(
   { name: "jumia-vendor-center", version: VERSION },
   {
-    instructions:
-      "Tools for Jumia Vendor Center (GPM catalog + GOP order APIs). Read each tool's description before " +
-      "using it - several document real limitations of the underlying API (no delete, no merge, which " +
-      "product fields are actually updatable) that change what 'success' looks like. Several Vendor " +
-      "Center accounts may be configured: call list_accounts first, pass `account` to every tool when " +
-      "there is more than one, and prefer orders_report / returns_report / pending_shipments (which " +
-      'accept account "all") over paging list_orders for summaries.',
+    instructions: [
+      "Tools for Jumia Vendor Center (GPM catalog + GOP order APIs).",
+      "",
+      "SETUP: call list_accounts first. Pass `account` to every tool when multiple accounts exist.",
+      "",
+      "EFFICIENCY — use the right tool for the job:",
+      "- Morning overview → daily_briefing (one call, replaces 4-tool chain)",
+      "- Stock health → restock_check (one call: out-of-stock, low-stock with burn rate, return hotspots)",
+      "- Can I fulfill orders? → stock_coverage (one call: per-SKU shortfall)",
+      "- Catalog cleanup → catalog_audit (one call: dead listings, duplicates, quality, pricing)",
+      "- Order summary → orders_report (server-side aggregated), NOT paginated list_orders",
+      "- Returns/failures → returns_report, NOT list_orders + get_order_items per order",
+      "- Fulfillment queue → pending_shipments (toPack/readyToShip with aging)",
+      "- Payouts → payout_report (paid/unpaid totals, weekly statements)",
+      "- Report tools accept account=\"all\" for cross-account summaries.",
+      "- list_products and list_orders default to summary=true (compact output).",
+      "",
+      "API LIMITATIONS (read before using write tools):",
+      "- No delete endpoint — deactivate_products sets INACTIVE, listing still exists.",
+      "- No merge endpoint — find_duplicate_products only reports candidates.",
+      "- Write tools need variation_id (variations[].id), NOT the product-set id.",
+      "- create_products: parentSku is REQUIRED even for standalone products (set = sellerSku).",
+      "- All writes are async feeds — poll with get_feed_status.",
+      "- All writes are logged to a local audit file.",
+      "",
+      "Read the 'workflows' resource for detailed step-by-step operational workflows.",
+    ].join("\n"),
   },
+);
+
+// ======================================================================
+// Resources — docs any MCP client can read on demand
+// ======================================================================
+
+const WORKFLOWS_PATH = new URL("../docs/WORKFLOWS.md", import.meta.url);
+
+server.registerResource(
+  "workflows",
+  "docs://workflows",
+  { description: "8 operational workflows: restock, returns, daily/weekly reports, payouts, fulfillment, stock coverage, product management, catalog audit" },
+  async (uri) => ({
+    contents: [{ uri: uri.href, text: readFileSync(WORKFLOWS_PATH, "utf8"), mimeType: "text/markdown" }],
+  }),
+);
+
+server.registerResource(
+  "api-reference",
+  "docs://api-reference",
+  { description: "API limitations, write-tool caveats, and field reference for Jumia Vendor Center" },
+  async (uri) => ({
+    contents: [{
+      uri: uri.href,
+      text: [
+        "# Jumia Vendor Center API Reference",
+        "",
+        "## Write tool caveats",
+        "- No delete endpoint — `deactivate_products` sets INACTIVE, listing still exists.",
+        "- No merge endpoint — `find_duplicate_products` only reports candidates.",
+        "- All write tools are async feeds — poll with `get_feed_status` until COMPLETED/FAILED.",
+        "- Write tools need the **variation** id (`variations[].id` from `list_products`), NOT the product-set id.",
+        "- `create_products`: `parentSku` is REQUIRED even for standalone products — set it equal to `sellerSku`.",
+        "- Text fields are checked against a content blacklist before the API is called.",
+        "- All writes are logged to a local JSONL audit file.",
+        "",
+        "## Product structure (3 levels)",
+        "- **Product set**: top-level record (name, brand, category, images). Has an `id` (product-set id).",
+        "- **Variation**: size/color variant under a product set. Has its own `id` (variation_id = productSid). This is what write tools need.",
+        "- **Business client**: a country-level offering under a variation (status, QC, price). Has a `code` (e.g. `jumia-ke`).",
+        "",
+        "## Field mutability after creation",
+        "- **Changeable**: price (`update_price`), stock (`update_stock`), status (active/inactive), simple attributes, brand, GTIN, variation name.",
+        "- **NOT changeable via API**: main image, main category, parent SKU. These require Jumia catalog ops.",
+        "",
+        "## Order statuses",
+        "- PENDING → READY_TO_SHIP → SHIPPED → DELIVERED",
+        "- PENDING → CANCELED (by seller via `cancel_order_items`)",
+        "- SHIPPED → FAILED (delivery failure) → RETURNED",
+        "",
+        "## Rate limits",
+        "- 4 requests/second, 200 requests/minute (enforced server-side by the MCP).",
+        "- Catalog scans of 2000+ products take multiple pages — use `cached: true` options when available.",
+      ].join("\n"),
+      mimeType: "text/markdown",
+    }],
+  }),
+);
+
+// ======================================================================
+// Prompts — template prompts any MCP client can invoke
+// ======================================================================
+
+server.registerPrompt(
+  "daily-briefing",
+  { description: "Morning operational briefing" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run daily_briefing. Present as sections: NEW ORDERS (today vs yesterday) | TO PACK (with aging, urgent if >24h) | DELIVERED | RETURNS | STOCK ALERTS | PAYOUTS | ACTION ITEMS (ranked by urgency).",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "restock-check",
+  { description: "What products need restocking" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run restock_check. Present: OUT OF STOCK (urgent, list all) | LOW STOCK (with days-until-zero) | RETURN HOTSPOTS (products with high return rates). End with a BUY LIST sorted by urgency.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "returns-analysis",
+  { description: "Returns and failed deliveries with blame assignment" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run returns_report for last_week. Categorize each return by blame: COURIER (damaged in transit, late), CUSTOMER (refused, changed mind), SELLER (wrong item, QC), JUMIA (warehouse). Show: blame | count | amount | claimable? Total the claimable amount (courier + Jumia fault). Flag any product with 3+ returns.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "fulfillment-pipeline",
+  { description: "Orders at each fulfillment stage with aging" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run pending_shipments. Show the fulfillment pipeline: TO PACK (order item IDs, products, days waiting — urgent if >24h) | READY TO SHIP (days since packed — late if >48h) | AT JUMIA WAREHOUSE. Then run returns_report period=last_7_days for FAILED DELIVERIES. Ask if I want to pack the pending orders.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "payout-check",
+  { description: "How much Jumia owes you" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run payout_report for last 90 days. Show: PAID (total, by week) | UNPAID (total, oldest date) | breakdown (revenue, shipping, commissions, refunds, fees). Then run orders_report for the same period to compare delivered value vs payouts — flag if gap > 5%.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "stock-coverage",
+  { description: "Can current stock fulfill pending orders" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run stock_coverage. Show per-SKU: Needed | In Stock | Shortfall. For uncovered SKUs, list the specific orders that can't be fulfilled (oldest first). Suggest: PACK (what's fulfillable), CANCEL (no stock, oldest SLA), RESTOCK (emergency buy list).",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "catalog-audit",
+  { description: "Full catalog health scan" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run catalog_audit. Present by priority: DEACTIVATE (dead/outdated listings) | MERGE (duplicates/variant fragments) | FIX (short descriptions, few images, content policy) | REPRICE (pricing issues). End with summary: X healthy | X needs attention | X duplicate clusters.",
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "weekly-report",
+  { description: "Weekly performance summary with trends" },
+  () => ({
+    messages: [{
+      role: "user" as const,
+      content: {
+        type: "text" as const,
+        text: "Run orders_report for last_week AND the week before (for trend). Run returns_report for last_week. Run payout_report. Calculate delivery rate %, return rate %, week-over-week changes. Present: ORDERS (trend) | REVENUE | RETURNS (rate + top reasons + claimable) | PAYOUTS | ACTION ITEMS.",
+      },
+    }],
+  }),
 );
 
 // ======================================================================
@@ -195,6 +389,30 @@ async function accountLabel(ctx: AccountContext): Promise<string> {
 }
 
 /**
+ * Walk a JSON Schema tree and fix portability issues the MCP Inspector flags:
+ *  - `"additionalProperties": {}` → `"additionalProperties": true`
+ *  - `"type": ["string","null"]`  → `{"anyOf": [{"type":"string"},{"type":"null"}]}`
+ */
+function fixSchemaPortability(schema: unknown): unknown {
+  if (schema === null || schema === undefined || typeof schema !== "object") return schema;
+  if (Array.isArray(schema)) return schema.map(fixSchemaPortability);
+
+  const obj = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === "additionalProperties" && typeof value === "object" && value !== null && !Array.isArray(value) && Object.keys(value).length === 0) {
+      out[key] = true;
+    } else if (key === "type" && Array.isArray(value)) {
+      out.anyOf = value.map((t: unknown) => ({ type: t }));
+    } else {
+      out[key] = fixSchemaPortability(value);
+    }
+  }
+  return out;
+}
+
+/**
  * Registers a tool with the account plumbing every tool needs:
  *   - adds an optional `account` argument to its schema (except ACCOUNTLESS_TOOLS);
  *   - resolves it (accounts.ts rules: required when several accounts exist,
@@ -238,8 +456,22 @@ function registerTool<S extends z.ZodRawShape>(
   }) as never);
 }
 
+function stripNulls(obj: unknown): unknown {
+  if (obj === null || obj === undefined) return undefined;
+  if (Array.isArray(obj)) return obj.map(stripNulls);
+  if (typeof obj === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      const clean = stripNulls(v);
+      if (clean !== undefined) out[k] = clean;
+    }
+    return out;
+  }
+  return obj;
+}
+
 function jsonResult(value: unknown): ToolResult {
-  return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
+  return { content: [{ type: "text" as const, text: JSON.stringify(stripNulls(value)) }] };
 }
 
 /**
@@ -367,14 +599,8 @@ registerTool(
   "find_outdated_products",
   {
     description:
-      "Scan the catalog for products that look outdated: QC-rejected and never fixed, ACTIVE with zero " +
-      "stock for a long time, or ACTIVE and untouched for a very long time. This is a HEURISTIC - the " +
-      "Vendor Center API has no \"outdated\" concept - so treat the result as a review list, not an " +
-      "automatic deletion queue. Nothing is changed by calling this; pair it with deactivate_products() " +
-      "after a human (or you, deliberately) has looked at the list.\n\n" +
-      "Returns {scanned, flagged: [{listing, reasons}], truncated}. Each `listing` is a flattened " +
-      "(variation, businessClient) row that already carries `variation_id` (== productSid), `seller_sku` " +
-      "and `business_client_code` - i.e. exactly what deactivate_products needs, with no extra lookup required.",
+      "Heuristic scan for stale listings: QC-rejected, zero-stock, or untouched. Read-only review list. " +
+      "Each flagged row carries `variation_id`/`seller_sku`/`business_client_code` ready for deactivate_products.",
     inputSchema: z.object({
       status: z.string().nullable().optional().default("ACTIVE"),
       qc_status: z.string().optional(),
@@ -454,21 +680,9 @@ registerTool(
   "deactivate_products",
   {
     description:
-      'The closest thing to "removing" a product from Jumia: zeroes stock, then sets status to INACTIVE per ' +
-      "business client. THIS DOES NOT DELETE THE LISTING - there is no delete endpoint in the published " +
-      "API; INACTIVE just makes it unsellable/hidden. If you actually need a listing permanently gone, " +
-      "that's a request to your Jumia account manager, not something this tool (or any seller-facing API " +
-      "call) can do.\n\n" +
-      "Automatically zeroes stock first: a listing that goes INACTIVE with nonzero stock still recorded " +
-      "looks like a bug to anyone reading the catalog later, and this was a manually-repeated two-step " +
-      "policy (update_stock then deactivate_products) often enough that it belongs in one call.\n\n" +
-      '`products`: [{"id": "<productSid, i.e. variation_id>", "sellerSku": "...", ' +
-      '"business_client_codes": ["jumia-ng", ...]}] (accepts a singular "business_client_code" string too, ' +
-      "for convenience when acting on one find_outdated_products listing at a time - those rows already " +
-      'have "variation_id"/"seller_sku"/"business_client_code" under exactly those names, just rename ' +
-      "variation_id -> id).\n\nReturns {stockFeedId, statusFeedId} - both are independent async feeds (same " +
-      "as every other write tool here), so poll each with get_feed_status rather than assuming completion. " +
-      "Logs both steps to the local audit log before returning.",
+      "Deactivate products (no delete API exists). Zeroes stock then sets INACTIVE per business client. " +
+      "Each item needs `id` (variation_id), `sellerSku`, and `business_client_codes` (or singular `business_client_code`). " +
+      "Returns {stockFeedId, statusFeedId} — poll with get_feed_status.",
     inputSchema: z.object({ products: z.array(deactivateProductItem) }),
   },
   async ({ products }) => {
@@ -511,48 +725,12 @@ registerTool(
   "create_products",
   {
     description:
-      "Create new products (async feed). Poll the returned feedId with get_feed_status() until status is " +
-      "COMPLETED, then call it again (or list_products by sellerSku) to learn each product's real " +
-      "productSid and QC status - both are required before you can update stock, price or status on a " +
-      "newly-created product.\n\n" +
-      "Each item in `products` (per the published schema):\n" +
-      '  name: {"value": "...", "translations": [{"language": "en", "value": "..."}]}\n' +
-      '  description: {"value": "...", "translations": [...]}\n' +
-      "  sellerSku: str (required, your own unique SKU)\n" +
-      "  parentSku: str (REQUIRED, despite the published schema marking it optional - confirmed live: " +
-      "omitting it on a standalone, non-variant product fails with \"Required field [Product.ParentSKU] " +
-      "is missing or null.\" For a single listing with no size/color variants, just set this equal to " +
-      "sellerSku. Only set it to something else when you actually want to group size/color variants " +
-      "together - every product sharing a parentSku must then pass the SAME images.)\n" +
-      "  variation: str (required if parentSku groups variants; for a standalone product, set it equal " +
-      "to sellerSku/name too)\n" +
-      '  brand: {"code": ..., "name": "..."}\n' +
-      '  category: {"code": ..., "name": "..."}   (from list_categories)\n' +
-      '  images: [{"url": "https://...", "primary": true}, ...]   (>= 1 primary required)\n' +
-      '  price: {"currency": "NGN", "value": 12000, "salePrice": {"value": 9000, "startAt": ' +
-      '"2026-09-10", "endAt": "2026-09-20"}}\n' +
-      "  stock: 50\n" +
-      '  attributes: [{"name": "color", "value": "Black"}, ...]   (from get_attribute_set - call it ' +
-      "first to see which attributes this category marks mandatory, e.g. product_weight/" +
-      "short_description are required for AC Chargers)\n" +
-      '  businessClients: [{"businessClientCode": "jumia-ng", "price": {...}}, ...]   (needed for a ' +
-      "global/multi-country seller selling in local currency)\n\n" +
-      "Before calling this for a real-world branded product, SEARCH for the manufacturer's actual spec " +
-      "sheet, description copy, and product image URLs (their regional store site) rather than inventing " +
-      "name/description/spec/image content - Jumia's own content guidelines expect accurate listings, and " +
-      "a fabricated spec (wrong wattage, invented weight, wrong included accessories) risks a QC " +
-      "rejection or a listing that doesn't match what ships. If the manufacturer's site blocks a plain " +
-      "fetch (403), a real browser session (e.g. claude-in-chrome) often gets through where a headless " +
-      "fetch doesn't. Only fields you truly cannot find published anywhere (e.g. shipping weight) should " +
-      "be flagged to the user as an unverified estimate rather than silently guessed.\n\n" +
-      "Cap ~1000 products per call - this tool does not auto-chunk larger lists for you (chunk them " +
-      "yourself and call this repeatedly, tracking each feedId, so a failure in batch 6 doesn't force " +
-      "you to redo 1-5).\n\n" +
-      "Text fields are checked against heuristics.KNOWN_CONTENT_BLACKLIST before this ever calls the API - " +
-      "a match throws locally with the offending sellerSku/field so you can reword and retry without " +
-      "wasting a round-trip. That list is only what's been confirmed live so far (not exhaustive); a clean " +
-      "check here doesn't guarantee Jumia's own validator will pass it.",
-    inputSchema: z.object({ shop_id: z.string(), products: z.array(z.record(z.string(), z.unknown())) }),
+      "Create products (async feed). Returns feedId — poll with get_feed_status to get productSid and QC status. " +
+      "IMPORTANT: parentSku is REQUIRED (set equal to sellerSku for standalone items). " +
+      "Search for real manufacturer specs/images before creating — fabricated content risks QC rejection. " +
+      "Call get_attribute_set first for required attributes. Cap ~1000 per call. " +
+      "Text is auto-checked against known Jumia blacklist words before submission.",
+    inputSchema: z.object({ shop_id: z.string(), products: z.array(z.object({}).passthrough()) }),
   },
   async ({ shop_id, products }) => {
     assertContentPolicy(products as JsonRecord[]);
@@ -568,14 +746,10 @@ registerTool(
   "update_products",
   {
     description:
-      "Update the MUTABLE subset of product fields (async feed): additional category, brand, config " +
-      "attributes, GTIN barcode, simple attributes, variation. This CANNOT change the main image, main " +
-      "category, parent SKU, price, or initial stock - use update_price / update_stock for price and " +
-      "stock, and be aware main image/category/parent SKU aren't changeable via this API at all once a " +
-      "product is created.\n\nEach item needs the product's `id` (productSid) plus whichever fields " +
-      "you're changing.\n\nText fields are checked against heuristics.KNOWN_CONTENT_BLACKLIST before this " +
-      "calls the API - see create_products' description for why.",
-    inputSchema: z.object({ products: z.array(z.record(z.string(), z.unknown())) }),
+      "Update mutable product fields (async feed): attributes, brand, GTIN, variation. " +
+      "CANNOT change main image, main category, parentSku, price, or stock — use update_price/update_stock for those. " +
+      "Each item needs `id` (productSid). Text auto-checked against known blacklist.",
+    inputSchema: z.object({ products: z.array(z.object({}).passthrough()) }),
   },
   async ({ products }) => {
     const { client, audit } = await getCtx();
@@ -592,7 +766,7 @@ registerTool(
       'Update price (async feed). Each item: {"sellerSku", "id", "category", "price": {"currency", ' +
       '"value", "salePrice": {"value","startAt","endAt"}}, "businessClients": [...]}. To clear a sale ' +
       "price, send salePrice's value/startAt/endAt as null rather than omitting salePrice entirely.",
-    inputSchema: z.object({ products: z.array(z.record(z.string(), z.unknown())) }),
+    inputSchema: z.object({ products: z.array(z.object({}).passthrough()) }),
   },
   async ({ products }) => {
     const { client, audit } = await getCtx();
@@ -605,7 +779,7 @@ registerTool(
   "update_stock",
   {
     description: 'Update stock (async feed). Each item: {"sellerSku", "id", "stock"}.',
-    inputSchema: z.object({ products: z.array(z.record(z.string(), z.unknown())) }),
+    inputSchema: z.object({ products: z.array(z.object({}).passthrough()) }),
   },
   async ({ products }) => {
     const { client, audit } = await getCtx();
@@ -637,20 +811,12 @@ registerTool(
   "sync_products",
   {
     description:
-      "Reconcile your source of truth (an ERP export, a spreadsheet you've already parsed to JSON, etc) " +
-      "against what's live on Jumia right now, and push only the fields that actually changed - instead " +
-      "of you hand-writing separate create/update/price/stock calls.\n\n" +
-      '`desired`: [{"sellerSku": "...", "price": 12000, "currency": "NGN", "stock": 50, "status": ' +
-      '"ACTIVE"}, ...] (extend with brand/category/attributes if you also want update_products diffing - ' +
-      "this baseline covers the highest-churn fields: price, stock, status.)\n\n" +
-      "Looks up each sellerSku via list_products, diffs against `desired`, and by default (dry_run=true) " +
-      "returns the planned actions WITHOUT calling anything - review the plan first. Set dry_run=false to " +
-      "actually submit the price/stock/status feeds (batched, respecting the documented ~1000-item-per-" +
-      "feed cap) and get back the resulting feedIds.\n\n" +
-      "Returns {matched, not_found: [sellerSku...], plan: {price: [...], stock: [...], status: [...]}, " +
-      "feed_ids: {...} (only when dry_run=false)}.",
+      "Diff desired state against live catalog, push only changes. " +
+      "Pass `desired` array with sellerSku + price/stock/status fields. " +
+      "dry_run=true (default) returns the plan; dry_run=false submits feeds. " +
+      "Returns {matched, not_found, plan, feed_ids}.",
     inputSchema: z.object({
-      desired: z.array(z.record(z.string(), z.unknown())),
+      desired: z.array(z.object({}).passthrough()),
       shop_id: z.string().optional(),
       dry_run: z.boolean().default(true),
     }),
@@ -757,30 +923,51 @@ registerTool(
 registerTool(
   "list_products",
   {
-    description: "One page of GET /catalog/products with the documented filters. Use `token` from the previous response to get the next page.",
+    description:
+      "One page of products. Use `token` from the previous response for the next page. " +
+      "Set `summary=true` (default) for compact output (sku, name, status, qc, price, stock per variation).",
     inputSchema: z.object({
       seller_sku: z.string().optional(),
       status: z.string().optional(),
       qc_status: z.string().optional(),
       shop_id: z.string().optional(),
       category_code: z.string().optional(),
-      size: z.number().int().default(50),
+      size: z.number().int().default(20),
       token: z.string().optional(),
+      summary: z.boolean().default(true).describe("true: compact rows; false: full API response."),
     }),
   },
-  async ({ seller_sku, status, qc_status, shop_id, category_code, size, token }) => {
+  async ({ seller_sku, status, qc_status, shop_id, category_code, size, token, summary }) => {
     const { client } = await getCtx();
-    return jsonResult(
-      await client.getProducts({
-        sellerSku: seller_sku,
-        status,
-        qcStatus: qc_status,
-        shopId: shop_id,
-        categoryCode: category_code,
-        size,
-        token,
-      }),
+    const page = await client.getProducts({
+      sellerSku: seller_sku,
+      status,
+      qcStatus: qc_status,
+      shopId: shop_id,
+      categoryCode: category_code,
+      size,
+      token,
+    });
+    if (!summary) return jsonResult(page);
+    const rows = (page.products ?? []).flatMap((p: JsonRecord) =>
+      (p.variations ?? []).flatMap((v: JsonRecord) =>
+        (v.businessClients ?? [{}]).map((bc: JsonRecord) => ({
+          productSetId: p.id,
+          variationId: v.id,
+          sellerSku: v.sellerSku,
+          parentSku: p.parentSku,
+          name: p.name,
+          brand: p.brand?.name,
+          category: p.category?.name,
+          status: bc.status,
+          qcStatus: bc.qc,
+          price: v.globalPrice?.value,
+          salePrice: v.globalPrice?.salePrice?.value,
+          businessClient: bc.code,
+        })),
+      ),
     );
+    return jsonResult({ products: rows, token: page.token, total: page.total });
   },
 );
 
@@ -808,13 +995,8 @@ registerTool(
   "find_duplicate_products",
   {
     description:
-      "Flag products that look like the same real-world item listed more than once: exact GTIN/EAN/" +
-      "barcode match, or same brand+category+images with a near-identical name. Jumia's seller API has " +
-      "NO merge endpoint, so this only reports clusters with a suggested canonical listing (live " +
-      "somewhere - ACTIVE + QC APPROVED on any business client - then oldest wins) - resolving it means " +
-      "you decide, then call deactivate_products() on the ones you're dropping. Narrow with " +
-      "`category_code` for large catalogs; this does a full paginated scan which gets expensive across " +
-      "an entire multi-country catalog.",
+      "Flag likely-duplicate listings: GTIN match or brand+category+images+name similarity. " +
+      "No merge API exists — deactivate the extras manually. Use category_code to narrow large catalogs.",
     inputSchema: z.object({
       category_code: z.string().optional(),
       shop_id: z.string().optional(),
@@ -847,22 +1029,9 @@ registerTool(
   "find_variant_fragments",
   {
     description:
-      "Flag clusters of products that look like the same real item (a phone case, most of the time) " +
-      "posted as a SEPARATE product per color, instead of one product with a color variation under a " +
-      "shared parentSku. Different from find_duplicate_products: that tool needs near-identical names, " +
-      "which two color-variant listings of the same case routinely do NOT have (different sellers/times, " +
-      "wildly different title phrasing) - this one clusters by (brand, model, case-type) extracted from " +
-      "the name instead, which is domain-informed for phone-case listings specifically (see " +
-      "heuristics.ts's BRAND_PATTERNS/MODEL_PATTERNS/CASE_TYPE_PATTERNS - extend those for other product " +
-      "categories).\n\n" +
-      "Returns candidate clusters only (>= min_colors distinct, recognized colors), each with `flags`: " +
-      "anomalies worth checking BEFORE merging (a price 2x the rest of the cluster, a 'bundle'/'screen " +
-      "protector' mention meaning it's actually a different product, a weight in an inconsistent unit, " +
-      "material keywords like 'leather'/'carbon fiber' suggesting a different physical product than its " +
-      "cluster-mates). A flag is a prompt to go read that item's actual description, not proof of a real " +
-      "problem - it can fire on marketing copy that only *mentions* an accessory. This NEVER merges or " +
-      "writes anything; review the clusters (drop/fix flagged items, confirm the colors), then pass ONE " +
-      "cluster into merge_variant_fragments to build the actual payload.",
+      "Flag products posted as separate listings per color instead of one product with color variations. " +
+      "Clusters by (brand, model, type) from the name. Returns clusters with `flags` for anomalies. " +
+      "Read-only — pass a reviewed cluster to merge_variant_fragments to build the payload.",
     inputSchema: z.object({
       category_code: z.string().optional(),
       shop_id: z.string().optional(),
@@ -886,19 +1055,10 @@ registerTool(
   "merge_variant_fragments",
   {
     description:
-      "Turns ONE (already reviewed) cluster from find_variant_fragments into a ready-to-submit " +
-      "create_products payload plus the deactivate list for everything it supersedes. Per color: highest " +
-      "price wins as the kept listing; every other listing at that color (and every other color) becomes a " +
-      "deactivation entry. Shared description/short_description/package_content come from whichever " +
-      "winner's copy is the MODAL match across all winners (after stripping color words) - not simply the " +
-      "longest - so one outlier listing's stray claim can't become what every color inherits.\n\n" +
-      "This is a pure builder - it does NOT call create_products or deactivate_products itself, and it " +
-      "does NOT include `stock` in the result (look that up per winning variationId via get_stock and set " +
-      "it yourself before calling create_products, same as every prior consolidation this session). Submit " +
-      "the returned createPayload through the real create_products tool so it's visible/audited like any " +
-      "other write, then look up live stock for the deactivateList and run it through deactivate_products.",
+      "Build create_products + deactivate payloads from one reviewed find_variant_fragments cluster. " +
+      "Pure builder — does NOT call any write tools. Look up stock via get_stock before submitting.",
     inputSchema: z.object({
-      cluster: z.record(z.string(), z.unknown()),
+      cluster: z.object({}).passthrough(),
       business_client_code: z.string(),
       category: z.object({ code: z.string(), name: z.string() }).optional(),
       name_override: z.string().optional(),
@@ -923,12 +1083,8 @@ registerTool(
   "check_content_policy",
   {
     description:
-      "Scans text fields against heuristics.KNOWN_CONTENT_BLACKLIST - phrases already confirmed live to " +
-      "trip Jumia's word blacklist (currently just 'screen protection', discovered via two real " +
-      "create_products rejections). create_products/update_products already run this automatically and " +
-      "block on a match; call this standalone to check copy BEFORE building a full payload, e.g. while " +
-      "drafting a description. A clean result means 'nothing we've seen fail before', not 'guaranteed to " +
-      "pass' - Jumia's actual blacklist isn't published and is almost certainly larger than this.",
+      "Check text against known Jumia blacklist phrases before building a product payload. " +
+      "create_products/update_products run this automatically; use standalone to pre-check copy.",
     inputSchema: z.object({ fields: z.record(z.string(), z.string()) }),
   },
   async ({ fields }) => {
@@ -944,23 +1100,38 @@ registerTool(
   "list_orders",
   {
     description:
-      'One page of GET /orders. `status`/`country` accept comma-separated lists; omit `status` to get ' +
-      'every status (there\'s no "ALL" value). Valid `country` codes: CI, DZ, EG, GH, KE, MA, NG, SN, TN, UG, ZA.',
+      "One page of orders. `status`/`country` accept comma-separated lists. " +
+      "Set `summary=true` (default) for compact output. Prefer `orders_report` for aggregate summaries.",
     inputSchema: z.object({
       status: z.string().optional(),
       country: z.string().optional(),
       shop_id: z.string().optional(),
       created_after: z.string().optional(),
       created_before: z.string().optional(),
-      size: z.number().int().optional(),
+      size: z.number().int().default(20),
       token: z.string().optional(),
+      summary: z.boolean().default(true).describe("true: compact rows; false: full API response."),
     }),
   },
-  async ({ status, country, shop_id, created_after, created_before, size, token }) => {
+  async ({ status, country, shop_id, created_after, created_before, size, token, summary }) => {
     const { client } = await getCtx();
-    return jsonResult(
-      await client.getOrders({ status, country, shopId: shop_id, createdAfter: created_after, createdBefore: created_before, size, token }),
-    );
+    const page = await client.getOrders({
+      status, country, shopId: shop_id,
+      createdAfter: created_after, createdBefore: created_before, size, token,
+    });
+    if (!summary) return jsonResult(page);
+    const rows = (page.orders ?? []).map((o: JsonRecord) => ({
+      orderId: o.id,
+      orderNumber: o.orderNumber,
+      status: o.status,
+      items: o.itemsCount,
+      amount: o.totalAmountLocal,
+      currency: o.currency,
+      country: o.country,
+      createdAt: o.createdAt,
+      updatedAt: o.updatedAt,
+    }));
+    return jsonResult({ orders: rows, token: page.token, total: page.total });
   },
 );
 
@@ -979,11 +1150,7 @@ registerTool(
 registerTool(
   "cancel_order_items",
   {
-    description:
-      "Cancel one or more order items. Requires the VC - Order Manager role on the calling application/" +
-      "user. No cancellation-reason field exists in this endpoint's schema - the audit log records who/" +
-      "when this tool was called, but not a business reason, so capture that elsewhere if you need it " +
-      "for SLA reporting.",
+    description: "Cancel order items. Requires VC Order Manager role. No reason field — capture reason separately if needed.",
     inputSchema: z.object({ order_item_ids: z.array(z.string()) }),
   },
   async ({ order_item_ids }) => {
@@ -1000,9 +1167,7 @@ registerTool(
 registerTool(
   "get_shipment_providers",
   {
-    description:
-      "List shipment providers available for an order item, including whether each requires a caller-" +
-      "supplied tracking code (use pack_orders_v2 if so).",
+    description: "List shipment providers for an order item. Check trackingCodeRequired to decide pack_orders vs pack_orders_v2.",
     inputSchema: z.object({ order_item_id: z.string() }),
   },
   async ({ order_item_id }) => {
@@ -1017,7 +1182,7 @@ registerTool(
     description:
       'Pack order items (v1). `order_items`: [{"id": "<orderItemId>", "shipmentProviderId": "..."}]. Use ' +
       "pack_orders_v2 instead for any provider where get_shipment_providers reports trackingCodeRequired=true.",
-    inputSchema: z.object({ order_items: z.array(z.record(z.string(), z.unknown())) }),
+    inputSchema: z.object({ order_items: z.array(z.object({}).passthrough()) }),
   },
   async ({ order_items }) => {
     const { client, audit } = await getCtx();
@@ -1032,7 +1197,7 @@ registerTool(
     description:
       "Pack order items (v2) - required when the shipment provider needs a caller-supplied tracking " +
       'code. `packages`: [{"orderItems": [...], "shipmentProviderId": "...", "trackingCode": "..."}].',
-    inputSchema: z.object({ packages: z.array(z.record(z.string(), z.unknown())) }),
+    inputSchema: z.object({ packages: z.array(z.object({}).passthrough()) }),
   },
   async ({ packages }) => {
     const { client, audit } = await getCtx();
@@ -1059,10 +1224,7 @@ registerTool(
 registerTool(
   "print_shipping_labels",
   {
-    description:
-      "Get printable shipping labels for order items. Returns success.labels[] with a `label` field per " +
-      "item - inspect a real response to confirm its exact shape (raw bytes/base64/URL) before building " +
-      "anything that assumes one; the published schema doesn't say.",
+    description: "Get printable shipping labels for order items.",
     inputSchema: z.object({ order_item_ids: z.array(z.string()) }),
   },
   async ({ order_item_ids }) => {
@@ -1089,7 +1251,7 @@ registerTool(
       shop_id: z.string(),
       business_client_code: z.string(),
       shipping_date: z.string(),
-      products: z.array(z.record(z.string(), z.unknown())),
+      products: z.array(z.object({}).passthrough()),
       comment: z.string().optional(),
     }),
   },
@@ -1153,9 +1315,7 @@ registerTool(
 registerTool(
   "get_payout_statements",
   {
-    description:
-      "List payout statements (for reconciling what Jumia has paid out against your own books). NOT " +
-      "financial/tax advice - just the raw statement data.",
+    description: "Raw payout statement data for reconciliation. Prefer payout_report for summaries.",
     inputSchema: z.object({
       created_after: z.string().optional(),
       page: z.number().int().optional(),
@@ -1179,11 +1339,8 @@ registerTool(
   "list_accounts",
   {
     description:
-      "List every configured Jumia Vendor Center account: its name (what you pass as `account` to every " +
-      "other tool), where its credentials are stored, and - with check=true, the default - whether its " +
-      "login works and which shops it can see. To add or edit an account, the person runs /jumia-accounts " +
-      "and uses Add account (in Claude Desktop without Claude Code: `node src/setup.ts --account <name>`) - " +
-      "never paste refresh tokens into chat.",
+      "List configured accounts with login status and shops. " +
+      "Call first to get account names for other tools. Never paste refresh tokens in chat.",
     inputSchema: z.object({ check: z.boolean().default(true) }),
   },
   async ({ check }) => {
@@ -1246,14 +1403,8 @@ registerTool(
   "orders_report",
   {
     description:
-      "Order summary per account (and combined across accounts), computed server-side so it works for " +
-      "hundreds of orders: for the window, how many orders reached each status (DELIVERED, FAILED, " +
-      "RETURNED, CANCELED, ...) with item counts and amounts; how many were placed; and, as of now, how " +
-      "many are still open (PENDING / READY_TO_SHIP / SHIPPED, with SHIPPED aged by days since placed).\n\n" +
-      "Vendor Center has no delivered/returned date, so an order's status date is its last update " +
-      "(updatedAt). Only orders created within `lookback_days` before the window start are scanned; " +
-      "`coverage` says how many were scanned and whether the scan was truncated. Amounts are " +
-      "totalAmountLocal (item + shipping) per currency.",
+      "Server-side order summary per account: status breakdown with item counts and amounts, " +
+      "open orders with aging. Uses updatedAt as status date. Accepts account \"all\".",
     inputSchema: z.object({
       ...windowSchema,
       lookback_days: z.number().int().default(60),
@@ -1278,13 +1429,8 @@ registerTool(
   "returns_report",
   {
     description:
-      "Failed deliveries and returns per account for the window, with Jumia's reason for each item and " +
-      "the amounts: totals by status, items grouped by (status, reason), and - unless include_rows=false " +
-      "- one row per item (order number, product, SKU, amounts, reason, Jumia's verification comment, " +
-      "damage responsibility). Includes the returned items of mixed-status orders.\n\n" +
-      "`batchUpdates` lists status timestamps shared by many orders at once - usually a Jumia bulk " +
-      "update of old orders rather than this week's activity, so read those totals with care. Fetches " +
-      "item details for up to max_orders_with_items orders per account (one API call each).",
+      "Returns and failed deliveries per account: reason, blame, amounts per item. " +
+      "include_rows=true (default) gives per-item detail. Accepts account \"all\".",
     inputSchema: z.object({
       ...windowSchema,
       lookback_days: z.number().int().default(90),
@@ -1311,10 +1457,8 @@ registerTool(
   "pending_shipments",
   {
     description:
-      "Orders not yet handed to Jumia, per account, oldest first, with product names: `toPack` " +
-      "(PENDING, yours to pack), `readyToShip` (packed, awaiting handover) and `atJumiaWarehouse` " +
-      "(PENDING but fulfilled by Jumia - nothing for you to do). Each order lists its order item ids, " +
-      "which pack_orders / mark_ready_to_ship need. Read-only.",
+      "Pending fulfillment pipeline: toPack, readyToShip, atJumiaWarehouse — oldest first with order item IDs. " +
+      "Accepts account \"all\".",
     inputSchema: z.object({
       lookback_days: z.number().int().default(30),
       utc_offset_hours: z.number().default(3),
@@ -1336,13 +1480,8 @@ registerTool(
   "payout_report",
   {
     description:
-      "Payout statements per account (and combined), from the public payout-statement API: one statement " +
-      "per shop per week with item revenue, shipping fees and credits, other revenue, fees, refunds and " +
-      "fees on refunds, subsidies, the payout amount and whether it has been paid. `totals` sums every " +
-      "field per currency and splits payouts into paid / unpaid (weeks with a 0 payout are counted separately as " +
-      "zeroPayoutStatements). Amounts are in local currency unless " +
-      "currency=USD. The API gives weekly totals only - it cannot show which order or claim a payment " +
-      "was for. Read-only.",
+      "Payout summary per account: revenue, fees, refunds, paid/unpaid split per currency. " +
+      "Weekly totals only (can't link to individual orders). Accepts account \"all\".",
     inputSchema: z.object({
       since: z.string().optional().describe("Statements created on/after this date, YYYY-MM-DD; default 90 days ago."),
       paid: z.boolean().optional().describe("true: paid statements only; false: unpaid only; omit for both."),
@@ -1361,6 +1500,85 @@ registerTool(
       accounts: results.map((r) => (r.ok ? { account: r.account, shops: r.shops, ...r.value } : { account: r.account, error: r.error })),
       ...(results.length > 1 ? { combined: payouts.combineTotals(ok) } : {}),
     });
+  },
+);
+
+// ======================================================================
+// Aggregate workflow tools
+// ======================================================================
+
+registerTool(
+  "daily_briefing",
+  {
+    description:
+      "Morning overview in one call: today's + yesterday's order summary, pending fulfillment pipeline, " +
+      "urgent orders (>2 days old), and payout totals. Replaces multi-tool chaining.",
+    inputSchema: z.object({
+      utc_offset_hours: z.number().default(3),
+      lookback_days: z.number().int().default(30),
+    }),
+  },
+  async ({ utc_offset_hours, lookback_days }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.dailyBriefing(client, { utcOffsetHours: utc_offset_hours, lookbackDays: lookback_days }));
+  },
+);
+
+registerTool(
+  "restock_check",
+  {
+    description:
+      "Stock health report: out-of-stock items, low-stock items with burn rate, and return hotspots. " +
+      "Cross-references current stock with recent returns to estimate days-until-zero.",
+    inputSchema: z.object({
+      low_stock_threshold: z.number().int().default(5),
+      max_products: z.number().int().default(2000),
+      lookback_days: z.number().int().default(30),
+      utc_offset_hours: z.number().default(3),
+    }),
+  },
+  async ({ low_stock_threshold, max_products, lookback_days, utc_offset_hours }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.restockCheck(client, {
+      lowStockThreshold: low_stock_threshold,
+      maxProducts: max_products,
+      lookbackDays: lookback_days,
+      utcOffsetHours: utc_offset_hours,
+    }));
+  },
+);
+
+registerTool(
+  "stock_coverage",
+  {
+    description:
+      "Check if current stock can fulfill all pending orders. Returns per-SKU shortfall for uncovered items.",
+    inputSchema: z.object({
+      lookback_days: z.number().int().default(30),
+      utc_offset_hours: z.number().default(3),
+    }),
+  },
+  async ({ lookback_days, utc_offset_hours }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.stockCoverage(client, { lookbackDays: lookback_days, utcOffsetHours: utc_offset_hours }));
+  },
+);
+
+registerTool(
+  "catalog_audit",
+  {
+    description:
+      "Full catalog health scan: outdated listings, duplicates, content quality (short names/descriptions, " +
+      "blacklist words), pricing issues, missing images. Returns actionable counts and top items per category.",
+    inputSchema: z.object({
+      max_products: z.number().int().default(2000),
+      shop_id: z.string().optional(),
+      category_code: z.string().optional(),
+    }),
+  },
+  async ({ max_products, shop_id, category_code }) => {
+    const { client } = await getCtx();
+    return jsonResult(await workflows.catalogAudit(client, { maxProducts: max_products, shopId: shop_id, categoryCode: category_code }));
   },
 );
 
@@ -1547,6 +1765,24 @@ registerTool(
 );
 
 async function main(): Promise<void> {
+  // Force lazy handler initialization, then wrap tools/list to fix schema portability.
+  // Zod emits `"additionalProperties": {}` and `"type": ["string","null"]` which some MCP clients reject.
+  const mcpServer = server as unknown as { setToolRequestHandlers(): void };
+  mcpServer.setToolRequestHandlers();
+
+  const rawServer = server.server;
+  const handlers = (rawServer as unknown as { _requestHandlers: Map<string, Function> })._requestHandlers;
+  const originalToolsList = handlers.get("tools/list")!;
+  handlers.set("tools/list", async (...args: unknown[]) => {
+    const result = await originalToolsList.apply(rawServer, args) as { tools: Array<{ inputSchema?: unknown }> };
+    if (result?.tools) {
+      for (const tool of result.tools) {
+        if (tool.inputSchema) tool.inputSchema = fixSchemaPortability(tool.inputSchema);
+      }
+    }
+    return result;
+  });
+
   await server.connect(new StdioServerTransport());
 }
 
