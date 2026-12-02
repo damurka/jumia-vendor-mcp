@@ -10,8 +10,8 @@
       "source": {
         "source": "url",
         "url": "https://github.com/damurka/jumia-vendor-mcp.git",
-        "ref": "jumia-vendor-mcp--v0.4.0",
-        "sha": "2b39d7ca99533d1c48fcf248779cb504fb975f0d"
+        "ref": "jumia-vendor-mcp--v0.4.1",
+        "sha": "e5b3e4b686060a3e0ee844410cc5a8cd3e9e8415"
       },
       "description": "MCP server for the Jumia Vendor Center GPM (catalog) and GOP (orders) APIs"
     }
